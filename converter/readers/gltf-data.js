@@ -168,7 +168,7 @@ export async function loadGltfData(data, readResource, isBinary) {
     accessor,
     image: async (index) => {
       const image = json.images?.[index];
-      if (!integer(index) || !image) throw new Error("Текстура glTF не найдена");
+      if (!integer(index) || !image) return null;
       if (image.uri !== undefined) return uri(image.uri);
       return view(image.bufferView).bytes;
     },

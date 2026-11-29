@@ -65,10 +65,12 @@ export function readObj(data) {
       );
     });
     if (references.length < 3) throw new Error("Грань OBJ содержит меньше трёх вершин");
-    const uv = references[0][1] != null;
+    const uv = references.every((ref) => ref[1] != null);
+    if (!uv && references.some((ref) => ref[1] != null))
+      losses.add("Неполные UV-координаты грани OBJ не переносятся");
     const normal = references[0][2] != null;
-    if (references.some((ref) => (ref[1] != null) !== uv || (ref[2] != null) !== normal))
-      throw new Error("Углы грани OBJ имеют несогласованные UV или нормали");
+    if (references.some((ref) => (ref[2] != null) !== normal))
+      throw new Error("Углы грани OBJ имеют несогласованные нормали");
     const key = JSON.stringify([face.materialName, uv, normal]);
     if (!groups.has(key))
       groups.set(key, {

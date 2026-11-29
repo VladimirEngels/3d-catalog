@@ -17,6 +17,7 @@ export async function loadObjMaterials(source, readResource) {
   const definitions = new Map();
   const loaded = new Map();
   const losses = new Set(source.losses.filter((loss) => loss !== materialWarning));
+  const defects = new Set();
   for (const library of source.materialLibraries) {
     const file = await readResource(library);
     for (const [name, material] of parseMtl(file.bytes)) {
@@ -40,14 +41,25 @@ export async function loadObjMaterials(source, readResource) {
         vertexColor: material.color,
         transparency: material.transparency,
       };
-      if (material.texture)
-        properties.textureBuf = (await readResource(material.texture, material.path)).bytes;
+      if (material.texture) {
+        try {
+          properties.textureBuf = (await readResource(material.texture, material.path)).bytes;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          defects.add(`Текстура «${material.texture}» материала «${name}» не найдена`);
+        }
+      }
       for (const loss of material.losses) losses.add(`Материал «${name}»: ${loss}`);
       loaded.set(name, properties);
     }
-    geometries.push({ ...geometry, ...loaded.get(name) });
+    const properties = { ...loaded.get(name) };
+    if (properties.textureBuf && !geometry.uvs.length) {
+      losses.add(`Текстура материала «${name}» не перенесена на грани без UV-координат`);
+      delete properties.textureBuf;
+    }
+    geometries.push({ ...geometry, ...properties });
   }
-  return { geometries: prepareGeometries(geometries), losses: [...losses] };
+  return { geometries: prepareGeometries(geometries), losses: [...losses], defects: [...defects] };
 }
 
 function parseMtl(data) {

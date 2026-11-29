@@ -1,4 +1,4 @@
-export async function readGltfMaterial(index, source) {
+export async function readGltfMaterial(index, source, defects) {
   if (index === undefined)
     return {
       color: { r: 1, g: 1, b: 1 },
@@ -58,9 +58,19 @@ export async function readGltfMaterial(index, source) {
     if ((info.texCoord ?? 0) !== 0 || info.extensions)
       throw new Error("Поддерживаются текстуры glTF с UV0 без расширений");
     const texture = source.json.textures?.[info.index];
-    if (!Number.isSafeInteger(info.index) || !texture || texture.extensions)
+    if (!Number.isSafeInteger(info.index) || info.index < 0 || texture?.extensions)
       throw new Error("Неверная текстура glTF");
-    result[field] = await source.image(texture.source);
+    let image;
+    try {
+      image = texture && await source.image(texture.source);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (!image) {
+      defects.add(`Текстура glTF №${info.index} материала №${index} не найдена`);
+      continue;
+    }
+    result[field] = image;
     const sampler = texture.sampler === undefined ? {} : source.json.samplers?.[texture.sampler];
     if (!sampler) throw new Error("Не найден sampler glTF");
     const settings = {

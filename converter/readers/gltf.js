@@ -1,4 +1,4 @@
-import { prepareGeometries } from "../core/geometry.js";
+import { prepareGeometries, TEXTURE_FIELDS } from "../core/geometry.js";
 import {
   identity,
   matMul,
@@ -46,6 +46,7 @@ export async function readGltf(data, readResource, isBinary = false) {
   for (let i = 0; i < nodes.length; i++) world(i);
   const geometries = [];
   const losses = new Set();
+  const defects = new Set();
   const materials = new Map();
   if (json.animations?.length)
     losses.add("Анимации glTF не переносятся; сохраняется исходная статическая поза");
@@ -121,7 +122,7 @@ export async function readGltf(data, readResource, isBinary = false) {
           if (new Set(face).size === 3) faces.push(face.map((value) => value + 1));
         }
         if (!materials.has(primitive.material))
-          materials.set(primitive.material, await readGltfMaterial(primitive.material, source));
+          materials.set(primitive.material, await readGltfMaterial(primitive.material, source, defects));
         let geo = {
           vertices,
           faces,
@@ -131,6 +132,10 @@ export async function readGltf(data, readResource, isBinary = false) {
           ...(colors ? { colors } : {}),
           ...materials.get(primitive.material),
         };
+        if (!uvs && TEXTURE_FIELDS.some((field) => geo[field])) {
+          for (const field of TEXTURE_FIELDS) delete geo[field];
+          losses.add("Текстуры glTF не перенесены на грани без UV-координат");
+        }
         if (node.skin !== undefined) {
           const skin = json.skins?.[node.skin];
           if (
@@ -190,5 +195,5 @@ export async function readGltf(data, readResource, isBinary = false) {
     for (const child of node.children ?? []) await visit(child);
   };
   for (const root of roots) await visit(root);
-  return { geometries: prepareGeometries(geometries), losses: [...losses] };
+  return { geometries: prepareGeometries(geometries), losses: [...losses], defects: [...defects] };
 }
