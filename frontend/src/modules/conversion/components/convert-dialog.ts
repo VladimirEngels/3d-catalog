@@ -12,19 +12,23 @@ export interface ModelToConvert {
   hasTextures: boolean;
 }
 
-const FORMATS: TargetFormat[] = ["OBJ", "GLB"];
+const SOURCE_FORMATS: string[] = ["OBJ", "GLB"];
+const FORMATS: TargetFormat[] = ["OBJ", "GLB", "STL", "PLY"];
 
 function describeLosses(models: ModelToConvert[], target: TargetFormat): string[] {
   const withSkeleton = models.filter((model) => model.hasSkeleton).length;
   const losses: string[] = [];
-  if (models.some((model) => !FORMATS.includes(model.format as TargetFormat))) {
+  if (models.some((model) => !SOURCE_FORMATS.includes(model.format))) {
     losses.push(
-      "Модели других форматов будут пропущены: конвертация доступна только для OBJ и GLB.",
+      "Исходные модели должны быть в формате OBJ или GLB. Остальные будут пропущены.",
     );
   }
 
   if (target !== "GLB" && withSkeleton > 0) {
     losses.push(`${target} не сохраняет скелет и анимации. Со скелетом моделей: ${withSkeleton}.`);
+  }
+  if (!SOURCE_FORMATS.includes(target)) {
+    losses.push(`В ${target} экспортируется только геометрия без материалов, цветов, текстур и UV-координат.`);
   }
   return losses;
 }
@@ -47,7 +51,9 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
     const losses = describeLosses(models, target);
     lossBox.replaceChildren(...losses.map((text) => h("div", { class: "note warn" }, text)));
 
-    upscaleInput.disabled = !models.some((model) => model.hasTextures);
+    upscaleInput.disabled =
+      !SOURCE_FORMATS.includes(target) ||
+      !models.some((model) => SOURCE_FORMATS.includes(model.format) && model.hasTextures);
     if (upscaleInput.disabled) upscaleInput.checked = false;
     upscaleHint.textContent =
       "Цветовые текстуры ×4, до 1024×1024; общий лимит — 1 048 576 исходных пикселей на модель. Большие текстуры сохранятся без изменений. Результат может сглаживать детали.";

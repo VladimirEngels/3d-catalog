@@ -1,6 +1,6 @@
 import { request } from "@shared/api/http";
 
-export type TargetFormat = "OBJ" | "GLB";
+export type TargetFormat = "OBJ" | "GLB" | "STL" | "PLY";
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
 export interface ConversionResult {
