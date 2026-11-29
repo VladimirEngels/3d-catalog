@@ -289,6 +289,7 @@ export function showQualityReport(
   currentVersionNumber: number,
   resultNumber?: number,
   sourceVersionNumber = currentVersionNumber,
+  highlight?: (points: number[], kind: "boundary" | "zeroArea") => Promise<void>,
 ): void {
   const sourceStatus = h("div", { "aria-live": "polite" });
   const conversion = h("div", {});
@@ -310,7 +311,29 @@ export function showQualityReport(
         sourceStatus.replaceChildren(h("p", { class: "muted" }, result.message));
       } else {
         const issues = result.warnings.length
-          ? result.warnings.map((message) => buildIssue("warn", "!", message))
+          ? result.warnings.map((message) => {
+              const item = buildIssue("warn", "!", message);
+              const kind = message.startsWith("Открытые рёбра:") ? "boundary"
+                : message.startsWith("Треугольники нулевой площади:") ? "zeroArea" : null;
+              const points = kind && result.highlights?.[kind];
+              if (highlight && kind && points && points.length) {
+                const button = h("button", { class: "btn small", type: "button" }, "Показать в 3D") as HTMLButtonElement;
+                const status = h("span", { class: "muted", "aria-live": "polite" });
+                button.addEventListener("click", async () => {
+                  button.disabled = true;
+                  status.textContent = "";
+                  try {
+                    await highlight(points, kind);
+                  } catch (error) {
+                    status.textContent = errorText(error);
+                  } finally {
+                    button.disabled = false;
+                  }
+                });
+                item.lastElementChild?.append(button, status);
+              }
+              return item;
+            })
           : [buildIssue("ok", "✓", "По выполненным проверкам проблем не найдено")];
         sourceStatus.replaceChildren(h("ul", { class: "issues" }, ...issues));
         const converted = await conversionReport;

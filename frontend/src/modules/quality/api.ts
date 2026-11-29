@@ -58,7 +58,7 @@ export function explainVisualReport(teamId: number, modelId: number, jobId: numb
 }
 
 export function getSourceReport(teamId: number, modelId: number, version: number) {
-  return request<{ warnings: string[] } | { message: string }>(
+  return request<{ warnings: string[]; highlights: { boundary: number[]; zeroArea: number[] } } | { message: string }>(
     "GET", `/teams/${teamId}/models/${modelId}/quality/source/${version}`,
   );
 }

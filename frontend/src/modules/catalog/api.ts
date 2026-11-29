@@ -73,8 +73,9 @@ export function getModels(
   return request("GET", `/teams/${teamId}/models?${params}`);
 }
 
-export function getModelView(teamId: number, modelId: number): Promise<ModelView> {
-  return request("GET", `/teams/${teamId}/models/${modelId}/view`);
+export function getModelView(teamId: number, modelId: number, versionId?: number): Promise<ModelView> {
+  const version = versionId === undefined ? "" : `?version=${versionId}`;
+  return request("GET", `/teams/${teamId}/models/${modelId}/view${version}`);
 }
 
 export interface Collection {

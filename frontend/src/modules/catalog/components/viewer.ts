@@ -1,10 +1,10 @@
 import { h } from "@shared/ui/dom";
-import type { Material, Mesh, Object3D } from "three";
+import type { BufferGeometry, LineBasicMaterial, LineSegments, Material, Mesh, Object3D, Points, PointsMaterial } from "three";
 import type { ModelView } from "../api";
 
 type ViewMode = "normal" | "wireframe" | "plain";
 
-export async function showViewer(container: HTMLElement, view: ModelView): Promise<() => void> {
+export async function showViewer(container: HTMLElement, view: ModelView) {
   const message = h("div", { class: "viewer-message" }, "Загрузка модели…");
   container.append(message);
 
@@ -26,7 +26,7 @@ export async function showViewer(container: HTMLElement, view: ModelView): Promi
     message.textContent =
       "Не удалось показать модель. Файл можно скачать и открыть в другой программе.";
     renderer.dispose();
-    return () => message.remove();
+    return { close: () => message.remove(), highlight: null };
   }
   scene.add(model);
   frameCamera(camera, model);
@@ -68,6 +68,46 @@ export async function showViewer(container: HTMLElement, view: ModelView): Promi
     ["plain", "Без текстур"],
   ];
   const toolbar = h("div", { class: "viewer-tools" });
+  let overlay: LineSegments<BufferGeometry, LineBasicMaterial> | Points<BufferGeometry, PointsMaterial> | undefined;
+  const clear = h("button", { type: "button" }, "Убрать подсветку");
+  clear.hidden = true;
+  function clearHighlight(): void {
+    if (!overlay) return;
+    scene.remove(overlay);
+    overlay.geometry.dispose();
+    overlay.material.dispose();
+    overlay = undefined;
+    clear.hidden = true;
+    delete container.dataset.highlight;
+  }
+  function highlight(points: number[], kind: "boundary" | "zeroArea"): void {
+    clearHighlight();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+    const color = kind === "boundary" ? 0xffaa33 : 0xff547b;
+    overlay = kind === "boundary"
+      ? new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, depthTest: false }))
+      : new THREE.Points(geometry, new THREE.PointsMaterial({
+          color, size: 9, sizeAttenuation: false, depthTest: false,
+        }));
+    overlay.renderOrder = 1;
+    scene.add(overlay);
+    const bounds = new THREE.Box3().setFromObject(overlay);
+    const size = bounds.getBoundingSphere(new THREE.Sphere());
+    const direction = camera.position.clone().sub(controls.target).normalize();
+    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+    const distance = Math.max(
+      size.radius / (Math.tan(halfFov) * Math.min(1, camera.aspect)) * 1.25,
+      box.getSize(new THREE.Vector3()).length() * 0.08,
+      camera.near * 2,
+    );
+    controls.target.copy(size.center);
+    camera.position.copy(size.center).addScaledVector(direction, distance);
+    controls.update();
+    clear.hidden = false;
+    container.dataset.highlight = kind;
+  }
+  clear.addEventListener("click", clearHighlight);
   const buttons: HTMLElement[] = [];
   for (const [mode, label] of modes) {
     const button = h("button", { type: "button" }, label);
@@ -81,6 +121,7 @@ export async function showViewer(container: HTMLElement, view: ModelView): Promi
     toolbar.append(button);
   }
   buttons[0].classList.add("on");
+  toolbar.append(clear);
   const hint = h(
     "div",
     { class: "viewer-hint" },
@@ -104,7 +145,8 @@ export async function showViewer(container: HTMLElement, view: ModelView): Promi
     renderer.render(scene, camera);
   });
 
-  return () => {
+  function close(): void {
+    clearHighlight();
     renderer.setAnimationLoop(null);
     resizeObserver.disconnect();
     controls.dispose();
@@ -112,5 +154,6 @@ export async function showViewer(container: HTMLElement, view: ModelView): Promi
     renderer.domElement.remove();
     toolbar.remove();
     hint.remove();
-  };
+  }
+  return { close, highlight };
 }

@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { findVersion } from "./model-repository";
 import { extname } from "node:path";
 import { AppError } from "../../errors";
 import { requireAuth } from "../../middleware/auth";
@@ -113,8 +114,12 @@ catalogRouter.get(
   async (req, res) => {
     const teamId = res.locals.team.id;
     const modelId = readId(req.params.modelId);
-    const version = await requireCurrentVersion(res, modelId);
+    const version = req.query.version === undefined
+      ? await requireCurrentVersion(res, modelId)
+      : await findVersion(teamId, modelId, readId(req.query.version));
+    if (!version) throw new AppError(404, "Версия модели не найдена");
     const files = await repository.listVersionFiles(version.id);
+    if (!files.length) throw new AppError(404, "Исходный файл не найден");
     const textures = await repository.listVersionTextures(version.id);
     const base = `/api/teams/${teamId}/models/${modelId}`;
 

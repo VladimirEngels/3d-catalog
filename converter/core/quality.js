@@ -35,12 +35,14 @@ export function faceNormal(a, b, c) {
   return [y * w - z * v, z * u - x * w, x * v - y * u];
 }
 
-export function inspectGeometry(geometries, { checkUv = true } = {}) {
+export function inspectGeometry(geometries, { checkUv = true, highlights } = {}) {
   const vertices = new Map();
   const edges = new Map();
   let zeroArea = 0;
   let withoutUv = 0;
   let faceIndex = 0;
+  // shortcut: cap the preview payload; display the total separately for large meshes.
+  const locations = highlights ? [] : null;
 
   for (const original of geometries) {
     const geo = original.skin ? bakeSkin(original) : original;
@@ -48,7 +50,10 @@ export function inspectGeometry(geometries, { checkUv = true } = {}) {
     // Equal positions can have different indices at a seam between materials or UV islands.
     const welded = geo.vertices.map((vertex) => {
       const key = vertex.join(",");
-      if (!vertices.has(key)) vertices.set(key, vertices.size);
+      if (!vertices.has(key)) {
+        vertices.set(key, vertices.size);
+        locations?.push(vertex);
+      }
       return vertices.get(key);
     });
     for (const face of geo.faces) {
@@ -56,6 +61,8 @@ export function inspectGeometry(geometries, { checkUv = true } = {}) {
       const [a, b, c] = face.map((index) => geo.vertices[index - 1]);
       if (faceNormal(a, b, c).every((value) => value === 0)) {
         zeroArea++;
+        if (highlights && highlights.zeroArea.length + 18 <= 3000)
+          highlights.zeroArea.push(...a, ...b, ...b, ...c, ...c, ...a);
         continue;
       }
       const corners = face.map((index) => welded[index - 1]);
@@ -80,8 +87,14 @@ export function inspectGeometry(geometries, { checkUv = true } = {}) {
   let boundary = 0;
   let nonManifold = 0;
   const inconsistent = new Set();
-  for (const edge of edges.values()) {
-    if (edge.count === 1) boundary++;
+  for (const [key, edge] of edges) {
+    if (edge.count === 1) {
+      boundary++;
+      if (highlights && locations && highlights.boundary.length < 3000) {
+        const [a, b] = key.split(":").map(Number);
+        highlights.boundary.push(...locations[a], ...locations[b]);
+      }
+    }
     if (edge.count > 2) nonManifold++;
     if (edge.count === 2 && edge.direction !== 0) {
       inconsistent.add(edge.firstFace);

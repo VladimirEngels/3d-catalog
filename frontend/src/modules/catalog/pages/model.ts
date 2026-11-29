@@ -379,7 +379,8 @@ function buildTabs(
   teamId: number,
   card: ModelCard,
   converted: ModelFile[],
-  activeResult?: ModelFile,
+  activeResult: ModelFile | undefined,
+  highlight: (points: number[], kind: "boundary" | "zeroArea") => Promise<void>,
 ): HTMLElement[] {
   const panels = new Map<string, HTMLElement>();
 
@@ -395,6 +396,7 @@ function buildTabs(
     card.current.versionNumber,
     resultNumber,
     activeResult?.sourceVersionNumber,
+    highlight,
   );
   showTextureCompare(texturesPanel, teamId, card.id, card.textures);
 
@@ -453,6 +455,12 @@ async function showCard(teamId: number): Promise<void> {
   );
 
   const viewerBox = h("div", { class: "viewer" });
+  const viewerReady = setupViewer();
+  async function highlight(points: number[], kind: "boundary" | "zeroArea"): Promise<void> {
+    const showHighlight = await viewerReady;
+    await showHighlight(points, kind);
+    viewerBox.scrollIntoView({ block: "center" });
+  }
 
   main.append(
     h(
@@ -471,35 +479,57 @@ async function showCard(teamId: number): Promise<void> {
         ]
       : []),
     h("div", { class: "model-top" }, viewerBox, buildInfoPanel(teamId, card, activeResult)),
-    ...buildTabs(teamId, card, converted, activeResult),
+    ...buildTabs(teamId, card, converted, activeResult, highlight),
   );
 
-  const view = await getModelView(teamId, card.id);
-  const resultView = activeResult
-    ? {
-        format: activeResult.format,
-        mainUrl: `/api/teams/${teamId}/models/${card.id}/files/${activeResult.id}`,
-        assets: [],
-        archive: activeResult.name.toLowerCase().endsWith(".zip"),
+  async function setupViewer() {
+    const sourceVersion = card.versions.find(
+      (version) => version.number === activeResult?.sourceVersionNumber,
+    );
+    const versionId = sourceVersion?.id ?? card.current.versionId;
+    const resultView = activeResult
+      ? {
+          format: activeResult.format,
+          mainUrl: `/api/teams/${teamId}/models/${card.id}/files/${activeResult.id}`,
+          assets: [],
+          archive: activeResult.name.toLowerCase().endsWith(".zip"),
+        }
+      : undefined;
+    let source = !resultView;
+    let viewer = await showViewer(
+      viewerBox, resultView ?? await getModelView(teamId, card.id, versionId),
+    );
+    let select: HTMLSelectElement | undefined;
+    let switching = false;
+    async function switchFile(useSource: boolean): Promise<void> {
+      if (switching) throw new Error("Дождитесь загрузки модели");
+      if (useSource === source) return;
+      switching = true;
+      if (select) select.disabled = true;
+      try {
+        const view = useSource || !resultView ? await getModelView(teamId, card.id, versionId) : resultView;
+        viewer.close();
+        viewer = await showViewer(viewerBox, view);
+        source = useSource;
+        const download = main.querySelector<HTMLAnchorElement>(".model-download")!;
+        download.href = source || !activeResult
+          ? versionDownloadUrl(teamId, card.id, versionId)
+          : fileDownloadUrl(teamId, card.id, activeResult.id);
+        download.textContent = source ? "Скачать исходный" : "Скачать результат";
+      } finally {
+        switching = false;
+        if (select) {
+          select.value = source ? "" : String(activeResult?.id);
+          select.disabled = false;
+        }
       }
-    : view;
-  let closeViewer = await showViewer(viewerBox, resultView);
-
-  if (activeResult) {
-    const resultNumber = converted.length - converted.indexOf(activeResult);
-    if (historicalResult) {
-      viewerBox.append(
-        h(
-          "span",
-          { class: "viewer-files historical-view-label" },
-          `Результат №${resultNumber} · ${activeResult.format}`,
-        ),
-      );
-    } else {
-      const select = h(
+    }
+    if (activeResult) {
+      const resultNumber = converted.length - converted.indexOf(activeResult);
+      select = h(
         "select",
         { class: "viewer-files", "aria-label": "Какой файл показать" },
-        h("option", { value: "" }, "Исходный файл"),
+        h("option", { value: "" }, historicalResult ? `Исходный файл v${activeResult.sourceVersionNumber}` : "Исходный файл"),
         h(
           "option",
           { value: String(activeResult.id) },
@@ -507,21 +537,20 @@ async function showCard(teamId: number): Promise<void> {
         ),
       ) as HTMLSelectElement;
       select.value = String(activeResult.id);
-      const download = main.querySelector<HTMLAnchorElement>(".model-download")!;
-      select.addEventListener("change", async () => {
-        download.href = select.value
-          ? fileDownloadUrl(teamId, card.id, activeResult.id)
-          : versionDownloadUrl(teamId, card.id, card.current.versionId);
-        download.textContent = select.value ? "Скачать результат" : "Скачать исходный";
-        closeViewer();
-        select.disabled = true;
-        closeViewer = await showViewer(viewerBox, select.value ? resultView : view);
-        select.disabled = false;
+      select.addEventListener("change", (event) => {
+        void switchFile((event.currentTarget as HTMLSelectElement).value === "")
+          .catch((error) => showMessage("Не удалось переключить файл", errorText(error)));
       });
       viewerBox.append(select);
     }
+    return async (points: number[], kind: "boundary" | "zeroArea") => {
+      await switchFile(true);
+      if (!viewer.highlight) throw new Error("Исходную модель не удалось открыть в 3D");
+      viewer.highlight(points, kind);
+    };
   }
 
+  await viewerReady;
   if (!card.current.hasPreview && card.canEdit) {
     createAndSavePreview(teamId, card.id);
   }

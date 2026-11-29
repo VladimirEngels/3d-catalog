@@ -8,14 +8,15 @@ import { absolutePath } from "../../storage";
 import { uploadTempFolder } from "../upload/temporary-files";
 import { copyVersionPackage, listPackageFiles } from "../upload/version-package";
 
-type Check = { warnings: string[] } | { message: string };
+type SourceCheck = { warnings: string[]; highlights: { boundary: number[]; zeroArea: number[] } };
+type Check = SourceCheck | { message: string };
 const pending = new Map<number, Promise<Check>>();
 let lastCheck: Promise<unknown> = Promise.resolve();
 
-function inspect(inputPath: string, root: string): Promise<Check> {
+function inspect(inputPath: string, root: string, triangles: number): Promise<Check> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./inspect-source.js", import.meta.url), {
-      workerData: { inputPath, root },
+      workerData: { inputPath, root, triangles },
       env: {},
       execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: 256 },
@@ -38,11 +39,14 @@ async function checkVersion(versionId: number, triangles: number): Promise<Check
   if (triangles > 250_000) return { message: "Проверка доступна для моделей до 250 000 треугольников" };
   const files = await listPackageFiles(versionId);
   if (!files.length) throw new AppError(404, "Исходный файл не найден");
-  const cache = absolutePath(posix.join(posix.dirname(files[0].storage_path), "source-quality-v1.json"));
+  const cache = absolutePath(posix.join(posix.dirname(files[0].storage_path), "source-quality-v2.json"));
+  const points = (value: unknown) =>
+    Array.isArray(value) && value.length <= 3000 && value.length % 6 === 0 && value.every(Number.isFinite);
   try {
-    const saved = JSON.parse(await readFile(cache, "utf8")) as { warnings?: unknown };
-    if (Array.isArray(saved?.warnings) && saved.warnings.every((warning) => typeof warning === "string"))
-      return { warnings: saved.warnings };
+    const saved = JSON.parse(await readFile(cache, "utf8")) as SourceCheck | null;
+    if (Array.isArray(saved?.warnings) && saved.warnings.every((warning) => typeof warning === "string")
+      && points(saved.highlights?.boundary) && points(saved.highlights?.zeroArea))
+      return saved;
   } catch (error) {
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -53,7 +57,7 @@ async function checkVersion(versionId: number, triangles: number): Promise<Check
     const temporary = await mkdtemp(join(uploadTempFolder, "source-check-"));
     try {
       const root = join(temporary, "input");
-      const result = await inspect(await copyVersionPackage(root, versionId, files), root);
+      const result = await inspect(await copyVersionPackage(root, versionId, files), root, triangles);
       if ("warnings" in result) {
         const draft = cache + "." + randomUUID();
         try {
