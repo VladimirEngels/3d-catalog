@@ -11,7 +11,19 @@ function buildIssue(level: "ok" | "warn" | "err", mark: string, text: string): H
   return h("li", { class: level }, h("span", { class: "mark" }, mark), h("div", {}, text));
 }
 
-function buildPanels(report: QualityReport, teamId: number, modelId: number): HTMLElement {
+function showDefects(list: HTMLElement, messages: string[], sourceWarnings: string[] = []): void {
+  const visible = messages.filter((message) => !sourceWarnings.includes(message));
+  list.replaceChildren(...visible.map((message) => buildIssue("warn", "!", message)));
+  if (messages.length === 0) {
+    list.append(buildIssue("ok", "✓", "Проверенные показатели не выявили расхождений"));
+  } else if (visible.length !== messages.length) {
+    list.append(h("li", {}, "Повторяющиеся предупреждения показаны в проверке исходной модели."));
+  }
+}
+
+function buildPanels(
+  report: QualityReport, teamId: number, modelId: number, defects: HTMLElement,
+): HTMLElement {
   let level = "err";
   if (report.similarity !== null && report.similarity >= GOOD_SCORE) {
     level = "ok";
@@ -41,14 +53,6 @@ function buildPanels(report: QualityReport, teamId: number, modelId: number): HT
   }
   if (report.losses.length === 0) {
     losses.append(buildIssue("ok", "✓", "Известные потери не обнаружены"));
-  }
-
-  const defects = h("ul", { class: "issues" });
-  for (const message of report.defects) {
-    defects.append(buildIssue("warn", "!", message));
-  }
-  if (report.defects.length === 0) {
-    defects.append(buildIssue("ok", "✓", "Проверенные показатели не выявили расхождений"));
   }
 
   const panels = h(
@@ -270,6 +274,9 @@ export function showQualityReport(
     ),
     conversion,
   );
+  const conversionReport = showConversionReport(
+    conversion, teamId, modelId, jobId, currentVersionNumber, resultNumber,
+  );
   async function loadSource(): Promise<void> {
     sourceStatus.replaceChildren(h("p", { class: "muted" }, "Проверяем исходный файл…"));
     try {
@@ -281,6 +288,10 @@ export function showQualityReport(
           ? result.warnings.map((message) => buildIssue("warn", "!", message))
           : [buildIssue("ok", "✓", "По выполненным проверкам проблем не найдено")];
         sourceStatus.replaceChildren(h("ul", { class: "issues" }, ...issues));
+        const converted = await conversionReport;
+        if (converted?.report.sourceVersionNumber === sourceVersionNumber) {
+          showDefects(converted.defects, converted.report.defects, result.warnings);
+        }
       }
     } catch (error) {
       const retry = h("button", { class: "btn small", type: "button" }, "Повторить");
@@ -289,7 +300,6 @@ export function showQualityReport(
     }
   }
   void loadSource();
-  void showConversionReport(conversion, teamId, modelId, jobId, currentVersionNumber, resultNumber);
 }
 
 async function showConversionReport(
@@ -299,7 +309,7 @@ async function showConversionReport(
   jobId: number | null,
   currentVersionNumber: number,
   resultNumber?: number,
-): Promise<void> {
+): Promise<{ report: QualityReport; defects: HTMLElement } | undefined> {
   let reports: QualityReport[];
   try {
     reports = await getQualityReports(teamId, modelId);
@@ -331,6 +341,8 @@ async function showConversionReport(
     return;
   }
 
+  const defects = h("ul", { class: "issues" });
+  showDefects(defects, report.defects);
   container.replaceChildren(
     h(
       "div",
@@ -338,6 +350,7 @@ async function showConversionReport(
       `Конвертация${resultNumber ? ` №${resultNumber}` : ""} · ${report.sourceFormat} → ${report.targetFormat}`,
       report.finishedAt ? ` · ${formatMoment(report.finishedAt)}` : null,
     ),
-    buildPanels(report, teamId, modelId),
+    buildPanels(report, teamId, modelId, defects),
   );
+  return { report, defects };
 }
