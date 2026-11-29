@@ -36,32 +36,75 @@ function meshFromGeometry(geometry: THREE.BufferGeometry): THREE.Mesh {
   return new THREE.Mesh(geometry, createDefaultMaterial(geometry));
 }
 
-function createManager(view: ModelView): THREE.LoadingManager {
-  const manager = new THREE.LoadingManager();
-  const lastPart = (name: string) =>
-    decodeURIComponent(name).replace(/\\/g, "/").split("/").pop()?.toLowerCase() ?? "";
+export interface LocalModelOptions {
+  signal: AbortSignal;
+  warn: (message: string) => void;
+}
 
+function createManager(view: ModelView, local?: LocalModelOptions): THREE.LoadingManager {
+  const manager = new THREE.LoadingManager();
+  const normalize = (name: string) => {
+    try { name = decodeURIComponent(name); } catch {}
+    return name.replace(/\\/g, "/").toLowerCase();
+  };
+  const lastPart = (name: string) => normalize(name).split("/").at(-1) ?? "";
   const urlByName = new Map<string, string>();
+  const urlByPath = new Map<string, string>();
+  const known = new Set([view.mainUrl, ...view.assets.map((asset) => asset.url)]);
+  const main = view.assets.find((asset) => asset.url === view.mainUrl);
+  const parent = normalize(main?.name ?? "").split("/").slice(0, -1).join("/");
+  const relative = (name: string) => new URL(name, "https://preview.invalid/").pathname.slice(1);
   for (const asset of view.assets) {
     urlByName.set(lastPart(asset.name), asset.url);
+    if (local) urlByPath.set(relative(normalize(asset.name)), asset.url);
   }
+  if (local) manager.onError = () => local.warn("Не удалось отобразить часть ресурсов модели");
 
   manager.setURLModifier((url) => {
-    if (url.startsWith("data:")) return url;
-    return urlByName.get(lastPart(url)) ?? url;
+    if (known.has(url) || url.startsWith("data:")) return url;
+    if (local) {
+      const prefix = `blob:${location.origin}/`;
+      if (url.startsWith(prefix)) {
+        const name = url.slice(prefix.length);
+        if (/^[\da-f-]{36}$/i.test(name)) return url;
+        url = name;
+      }
+      const message = "Ресурс модели недоступен. Материалы и текстуры можно приложить в ZIP";
+      const path = normalize(url);
+      if (!/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(path)) {
+        const asset = (parent && urlByPath.get(relative(parent + "/" + path))) ||
+          urlByPath.get(relative(path)) || urlByName.get(lastPart(url));
+        if (asset) return asset;
+      }
+      local.warn(message);
+      throw new Error(message);
+    }
+    if (url.startsWith(`blob:${location.origin}/`) && /^[\da-f-]{36}$/i.test(url.split("/").at(-1) ?? "")) {
+      return url;
+    }
+    const asset = urlByName.get(lastPart(url));
+    if (asset) return asset;
+    throw new Error("Ресурс модели не входит в пакет файлов");
   });
   return manager;
 }
 
 const MAX_TEXTURE_WAIT_MS = 15000;
 
-function waitForAllFiles(manager: THREE.LoadingManager, isFinished: () => boolean): Promise<void> {
+function waitForAllFiles(manager: THREE.LoadingManager, isFinished: () => boolean, signal?: AbortSignal): Promise<void> {
   if (isFinished()) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    manager.onLoad = () => resolve();
-    setTimeout(resolve, MAX_TEXTURE_WAIT_MS);
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, MAX_TEXTURE_WAIT_MS);
+    manager.onLoad = finish;
+    if (signal?.aborted) finish();
+    else signal?.addEventListener("abort", finish, { once: true });
   });
 }
 
@@ -79,7 +122,7 @@ async function loadObjMaterials(
   return loader;
 }
 
-export async function loadModel(view: ModelView): Promise<THREE.Object3D> {
+export async function loadModel(view: ModelView, local?: LocalModelOptions): Promise<THREE.Object3D> {
   if (view.archive) {
     const response = await fetch(view.mainUrl);
     if (!response.ok) throw new Error("Не удалось получить архив модели");
@@ -100,8 +143,18 @@ export async function loadModel(view: ModelView): Promise<THREE.Object3D> {
       for (const file of urls) URL.revokeObjectURL(file.url);
     }
   }
-  const manager = createManager(view);
+  local?.signal.throwIfAborted();
+  const manager = createManager(view, local);
+  const abort = () => { manager.abort(); };
+  local?.signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await loadWithManager(view, manager, local?.signal);
+  } finally {
+    local?.signal.removeEventListener("abort", abort);
+  }
+}
 
+async function loadWithManager(view: ModelView, manager: THREE.LoadingManager, signal?: AbortSignal): Promise<THREE.Object3D> {
   switch (view.format) {
     case "STL":
       return meshFromGeometry(await new STLLoader(manager).loadAsync(view.mainUrl));
@@ -124,7 +177,7 @@ export async function loadModel(view: ModelView): Promise<THREE.Object3D> {
       };
       const loader = await loadObjMaterials(view, manager);
       const model = await loader.loadAsync(view.mainUrl);
-      await waitForAllFiles(manager, () => loaded >= total);
+      await waitForAllFiles(manager, () => loaded >= total, signal);
       return model;
     }
     case "GLTF":
@@ -133,13 +186,37 @@ export async function loadModel(view: ModelView): Promise<THREE.Object3D> {
   }
 }
 
-export function frameCamera(camera: THREE.PerspectiveCamera, object: THREE.Object3D): void {
+export function disposeModel(model: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  const skeletons = new Set<THREE.Skeleton>();
+  model.traverse((object) => {
+    if (!(object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line)) return;
+    geometries.add(object.geometry);
+    if (object instanceof THREE.SkinnedMesh) skeletons.add(object.skeleton);
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      materials.add(material);
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value);
+      }
+    }
+  });
+  for (const texture of textures) texture.dispose();
+  for (const material of materials) material.dispose();
+  for (const geometry of geometries) geometry.dispose();
+  for (const skeleton of skeletons) skeleton.dispose();
+}
+
+export function frameCamera(camera: THREE.PerspectiveCamera, object: THREE.Object3D, fitWidth = false): void {
   const box = new THREE.Box3().setFromObject(object);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
   const radius = Math.max(size.length() / 2, 0.0001);
 
-  const distance = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2));
+  const vertical = THREE.MathUtils.degToRad(camera.fov / 2);
+  const halfFov = fitWidth ? Math.min(vertical, Math.atan(Math.tan(vertical) * camera.aspect)) : vertical;
+  const distance = radius / Math.sin(halfFov);
   const direction = new THREE.Vector3(0.7, 0.45, 1).normalize();
 
   camera.position.copy(center).addScaledVector(direction, distance);

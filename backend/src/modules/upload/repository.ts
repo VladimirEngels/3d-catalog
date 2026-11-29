@@ -34,21 +34,6 @@ export async function lockTeam(client: PoolClient, teamId: number): Promise<void
   await client.query("SELECT id FROM teams WHERE id = $1 FOR UPDATE", [teamId]);
 }
 
-export async function collectionExists(
-  client: PoolClient,
-  teamId: number,
-  collectionId: number,
-  userId: number,
-): Promise<boolean> {
-  const result = await client.query(
-    "SELECT 1 FROM collections WHERE id = $1 AND team_id = $2 AND (visibility = 'shared' OR creator_id = $3) FOR UPDATE", [
-    collectionId,
-    teamId,
-    userId,
-  ]);
-  return result.rows.length > 0;
-}
-
 export async function insertModel(
   client: PoolClient,
   teamId: number,

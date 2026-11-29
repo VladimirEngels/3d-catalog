@@ -1,17 +1,18 @@
 import { h } from "@shared/ui/dom";
-import type { BufferGeometry, LineBasicMaterial, LineSegments, Material, Mesh, Object3D, Points, PointsMaterial, Texture, Vector3 } from "three";
+import type { BufferGeometry, LineBasicMaterial, LineSegments, Material, Mesh, Object3D, Points, PointsMaterial, Vector3 } from "three";
 import type { ModelView } from "../api";
+import type { LocalModelOptions } from "./load-model";
 
 type ViewMode = "normal" | "wireframe" | "plain";
 export type HighlightPoints = { boundary: number[]; zeroArea: number[] };
 
-export async function showViewer(container: HTMLElement, toolbar: HTMLElement, view: ModelView, mode: ViewMode = "normal") {
+export async function showViewer(container: HTMLElement, toolbar: HTMLElement, view: ModelView, mode: ViewMode = "normal", local?: LocalModelOptions) {
   const message = h("div", { class: "viewer-message" }, "Загрузка модели…");
   container.append(message);
 
   const THREE = await import("three");
   const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
-  const { addLights, frameCamera, loadModel } = await import("./load-model");
+  const { addLights, disposeModel, frameCamera, loadModel } = await import("./load-model");
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(window.devicePixelRatio);
@@ -19,14 +20,23 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
   addLights(scene);
   const camera = new THREE.PerspectiveCamera(35, 1);
 
-  let model;
+  let model: Object3D;
   try {
-    model = await loadModel(view);
+    model = await loadModel(view, local);
+    if (local?.signal.aborted) {
+      disposeModel(model);
+      local.signal.throwIfAborted();
+    }
   } catch (error) {
     console.warn("Не удалось загрузить модель:", error);
     message.textContent =
       "Не удалось показать модель. Файл можно скачать и открыть в другой программе.";
     renderer.dispose();
+    if (local) {
+      renderer.forceContextLoss();
+      message.remove();
+      throw error;
+    }
     return { close: () => message.remove(), diagnostics: null, mode };
   }
   scene.add(model);
@@ -95,10 +105,11 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
     else controls.dollyOut(scale);
   }
   renderer.domElement.addEventListener("wheel", zoomDuringDrag, { passive: false });
-  renderer.domElement.addEventListener("dblclick", () => {
+  const reset = () => {
     cancelFlight();
     controls.reset();
-  });
+  };
+  renderer.domElement.addEventListener("dblclick", reset);
   function moveCamera(to: CameraView): void {
     if (reduceMotion()) {
       camera.position.copy(to.position);
@@ -180,11 +191,19 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
   );
   container.append(hint);
 
+  let fitted = !local;
   function resize(): void {
     const width = container.clientWidth;
     const height = container.clientHeight;
+    if (!width || !height) return;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    if (!fitted) {
+      frameCamera(camera, model, true);
+      controls.update();
+      controls.saveState();
+      fitted = true;
+    }
     camera.updateProjectionMatrix();
   }
   const resizeObserver = new ResizeObserver(resize);
@@ -218,25 +237,13 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
     renderer.domElement.removeEventListener("wheel", zoomDuringDrag);
     controls.dispose();
     renderer.dispose();
+    if (local) renderer.forceContextLoss();
     renderer.domElement.remove();
     plainMaterial.dispose();
     wireMaterial.dispose();
-    const geometries = new Set<BufferGeometry>();
-    const materials = new Set<Material>();
-    const textures = new Set<Texture>();
-    for (const [object, original] of originals) {
-      geometries.add((object as Mesh).geometry);
-      for (const material of Array.isArray(original) ? original : [original]) {
-        materials.add(material);
-        for (const value of Object.values(material)) {
-          if (value instanceof THREE.Texture) textures.add(value);
-        }
-      }
-    }
-    for (const texture of textures) texture.dispose();
-    for (const material of materials) material.dispose();
-    for (const geometry of geometries) geometry.dispose();
+    setMode("normal");
+    disposeModel(model);
     hint.remove();
   }
-  return { close, diagnostics: { setHighlight, focusHighlight }, get mode() { return mode; } };
+  return { close, reset, diagnostics: { setHighlight, focusHighlight }, get mode() { return mode; } };
 }

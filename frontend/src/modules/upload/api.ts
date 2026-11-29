@@ -1,4 +1,5 @@
-import { ApiError } from "@shared/api/http";
+import { ApiError, request } from "@shared/api/http";
+import type { ModelFormat } from "@modules/catalog/api";
 
 export interface DuplicateModel {
   id: number;
@@ -61,7 +62,29 @@ export interface UploadFields {
   name: string;
   description: string;
   tags: string;
-  collectionId: string;
+  collectionIds: number[];
+}
+
+export interface UploadAnalysis {
+  format: ModelFormat;
+  mainFile: string;
+  triangles: number;
+  vertices: number;
+  materials: number;
+  textures: number;
+  hasSkeleton: boolean;
+  hasAnimations?: boolean;
+  size: number[];
+}
+
+export function inspectUpload(teamId: number, file: File, signal: AbortSignal): Promise<UploadAnalysis> {
+  const form = new FormData();
+  form.append("file", file);
+  return request("POST", `/teams/${teamId}/models/inspect-upload`, form, signal);
+}
+
+export function getWorkspaceTags(teamId: number): Promise<string[]> {
+  return request("GET", `/teams/${teamId}/model-tags`);
 }
 
 export function uploadModel(
@@ -74,7 +97,7 @@ export function uploadModel(
   form.append("name", fields.name);
   form.append("description", fields.description);
   form.append("tags", fields.tags);
-  form.append("collectionId", fields.collectionId);
+  for (const id of fields.collectionIds) form.append("collectionIds", String(id));
   form.append("file", file);
   return sendForm(`/api/teams/${teamId}/models`, form, onProgress);
 }

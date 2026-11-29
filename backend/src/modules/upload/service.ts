@@ -36,6 +36,7 @@ export interface UploadRequest {
   description: unknown;
   tags: unknown;
   collectionId: unknown;
+  collectionIds?: unknown;
 }
 
 interface PreparedVersion {
@@ -45,6 +46,26 @@ interface PreparedVersion {
   checksum: string;
   files: NewFile[];
   textures: NewTexture[];
+}
+
+export async function inspectUpload(file: UploadedFile) {
+  const workFolder = await mkdtemp(join(uploadTempFolder, "inspect-"));
+  try {
+    const source = await prepareSource(file.originalName, file.path, workFolder);
+    const parsed = await parseModel(source);
+    let textures = 0;
+    for (const texture of parsed.textures) {
+      const info = readImageInfo("bytes" in texture ? texture.bytes : await readFile(texture.path));
+      if (info && info.width > 0 && info.height > 0) textures++;
+    }
+    return {
+      format: source.format, mainFile: source.fileName, triangles: parsed.triangles,
+      vertices: parsed.vertices, materials: parsed.materials.length, textures,
+      hasSkeleton: parsed.hasSkeleton, hasAnimations: parsed.hasAnimations, size: parsed.size,
+    };
+  } finally {
+    await rm(workFolder, { recursive: true, force: true });
+  }
 }
 
 async function storeFile<T>(
@@ -133,7 +154,9 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
   const name = readText(request.name).trim();
   const description = readText(request.description).trim();
   const manualTags = readManualTags(request.tags);
-  const collectionId = request.collectionId ? readId(request.collectionId) : null;
+  const selected = request.collectionIds ?? request.collectionId;
+  const collectionIds = selected === "" || selected === undefined || selected === null
+    ? [] : [...new Set((Array.isArray(selected) ? selected : [selected]).map(readId))];
 
   if (name === "" || name.length > MAX_NAME_LENGTH) {
     throw new AppError(400, `Укажите название модели длиной до ${MAX_NAME_LENGTH} символов`);
@@ -143,11 +166,13 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
   }
 
   return storeFile(teamId, request.file, async (client, prepared) => {
-    if (
-      collectionId !== null &&
-      !(await repository.collectionExists(client, teamId, collectionId, user.id))
-    ) {
-      throw new AppError(404, "Коллекция не найдена");
+    if (collectionIds.length) {
+      const { rows } = await client.query(
+        `SELECT id FROM collections WHERE id = ANY($1) AND team_id = $2
+         AND (visibility = 'shared' OR creator_id = $3) FOR UPDATE`,
+        [collectionIds, teamId, user.id],
+      );
+      if (rows.length !== collectionIds.length) throw new AppError(404, "Коллекция не найдена");
     }
 
     const modelId = await repository.insertModel(
@@ -165,7 +190,7 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
     for (const tag of manualTags) {
       await repository.addTag(client, teamId, modelId, tag, false);
     }
-    if (collectionId !== null) {
+    for (const collectionId of collectionIds) {
       await repository.addToCollection(client, collectionId, modelId);
     }
     await repository.logAction(

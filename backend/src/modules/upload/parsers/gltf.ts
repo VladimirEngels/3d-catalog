@@ -30,6 +30,7 @@ export function parseGltf(data: Buffer, isBinary: boolean, findFile: FindFile): 
     triangles: stats.triangles,
     vertices: stats.vertices,
     hasSkeleton: (json.skins ?? []).length > 0,
+    hasAnimations: (json.animations ?? []).some((animation: { channels?: unknown[] }) => animation.channels?.length),
     size: stats.box.getSize(),
     materials: (json.materials ?? []).map(
       (material: any, index: number) => material.name || `Материал ${index + 1}`,

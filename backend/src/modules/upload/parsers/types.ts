@@ -11,6 +11,7 @@ export interface ParsedModel {
   triangles: number;
   vertices: number;
   hasSkeleton: boolean;
+  hasAnimations?: boolean;
   size: [number, number, number];
   materials: string[];
   textures: TextureSource[];

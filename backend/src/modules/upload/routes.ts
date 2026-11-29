@@ -8,6 +8,7 @@ import { readId } from "../../validation";
 import * as service from "./service";
 import { uploadTempFolder } from "./temporary-files";
 import { getSourceReport } from "../quality/source-report";
+import { db } from "../../db";
 
 export const uploadRouter = Router();
 
@@ -23,6 +24,36 @@ const previewUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_PREVIEW_BYTES, files: 1 },
 });
+
+uploadRouter.get(
+  "/teams/:teamId/model-tags",
+  requireAuth,
+  requireTeamRole("member"),
+  async (_req, res) => {
+    const { rows } = await db.query<{ name: string }>(
+      `SELECT t.name FROM tags t JOIN model_tags mt ON mt.tag_id = t.id
+       JOIN models m ON m.id = mt.model_id AND m.team_id = t.team_id
+       WHERE t.team_id = $1 GROUP BY t.id ORDER BY count(*) DESC, t.name`,
+      [res.locals.team.id],
+    );
+    res.json(rows.map(({ name }) => name));
+  },
+);
+
+uploadRouter.post(
+  "/teams/:teamId/models/inspect-upload",
+  requireAuth,
+  requireTeamRole("member"),
+  modelUpload.single("file"),
+  async (req, res) => {
+    if (!req.file) throw new AppError(400, "Выберите файл модели");
+    try {
+      res.json(await service.inspectUpload({ originalName: req.file.originalname, path: req.file.path }));
+    } finally {
+      await rm(req.file.path, { force: true });
+    }
+  },
+);
 
 uploadRouter.post(
   "/teams/:teamId/models",
@@ -40,6 +71,7 @@ uploadRouter.post(
         description: req.body.description,
         tags: req.body.tags,
         collectionId: req.body.collectionId,
+        collectionIds: req.body.collectionIds,
       });
       res.status(201).json(result);
       void getSourceReport(res.locals.team.id, result.modelId, 1).catch(() => {});

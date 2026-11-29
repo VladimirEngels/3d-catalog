@@ -7,8 +7,8 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(method: string, url: string, body?: object): Promise<T> {
-  const options: RequestInit = { method };
+export async function request<T>(method: string, url: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const options: RequestInit = { method, signal };
   if (body instanceof FormData) {
     options.body = body;
   } else if (body !== undefined) {
