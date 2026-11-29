@@ -7,9 +7,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PoolClient } from "pg";
 import { db, transaction } from "../../db";
 import { log } from "../../logger";
-import { absolutePath, removeFolder, verifyStoredFile } from "../../storage";
+import { absolutePath, removeFolder } from "../../storage";
 import { lockTeam } from "../accounts/team-repository";
 import { uploadTempFolder } from "../upload/temporary-files";
+import { copyVersionPackage, listPackageFiles } from "../upload/version-package";
 import type { StructuralReport } from "../quality/report";
 
 interface Job {
@@ -19,11 +20,6 @@ interface Job {
   target_format: string;
   upscale_textures: boolean;
   attempt: string;
-}
-interface InputFile {
-  file_name: string;
-  storage_path: string;
-  checksum: string | null;
 }
 interface Result {
   path: string;
@@ -106,19 +102,8 @@ export function startConversionQueue() {
       const teamId = context.rows[0]?.team_id;
       if (!teamId || !context.rows[0].allowed)
         throw new Error("Модель недоступна или права на преобразование изменились");
-      const files = (
-        await db.query<InputFile>(
-          `SELECT file_name,storage_path,checksum FROM files WHERE version_id=$1 ORDER BY id`,
-          [job.version_id],
-        )
-      ).rows;
+      const files = await listPackageFiles(job.version_id);
       if (!files.length) throw new Error("Не найден исходный файл модели");
-      const textures = (
-        await db.query<InputFile>(
-          `SELECT file_name,storage_path,NULL AS checksum FROM textures WHERE version_id=$1 ORDER BY id`,
-          [job.version_id],
-        )
-      ).rows;
       const versionFolder = posix.dirname(files[0].storage_path);
       const prefix = `converted-${job.id}-`;
       for (const entry of await readdir(absolutePath(versionFolder), { withFileTypes: true })) {
@@ -130,23 +115,7 @@ export function startConversionQueue() {
           await removeFolder(posix.join(versionFolder, entry.name));
       }
       const input = join(work, "input");
-      await mkdir(input);
-      const names = new Set<string>();
-      let inputPath = "";
-      for (const file of [...files, ...textures]) {
-        if (!canWork()) return;
-        const name = file.file_name.replace(/\\/g, "/");
-        const target = resolve(input, name);
-        const key = process.platform === "win32" ? target.toLowerCase() : target;
-        if (!target.startsWith(input + sep) || name.includes(":"))
-          throw new Error("Неверный путь исходного файла");
-        if (names.has(key)) throw new Error("В пакете совпадают имена файлов");
-        names.add(key);
-        if (file.checksum) await verifyStoredFile(file.storage_path, file.checksum);
-        await mkdir(resolve(target, ".."), { recursive: true });
-        await copyFile(absolutePath(file.storage_path), target);
-        if (!inputPath) inputPath = target;
-      }
+      const inputPath = await copyVersionPackage(input, job.version_id, files, canWork);
       if (!canWork()) return;
       const result = await execute(job, work, inputPath);
       if (!canWork()) return;

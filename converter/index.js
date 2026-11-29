@@ -13,6 +13,33 @@ import { TEXTURE_FIELDS } from "./core/geometry.js";
 
 export { readObj, writeObj, writeGlb };
 
+export async function readModelSource(inputPath, resourceRoot = dirname(inputPath)) {
+  const extension = extname(inputPath).toLowerCase();
+  if (![".obj", ".gltf", ".glb"].includes(extension)) throw new Error("Формат не поддерживается");
+  const maxBytes = 100 * 1024 * 1024;
+  if ((await stat(inputPath)).size > maxBytes) throw new Error("Файл больше 100 МБ");
+  const data = await readFile(inputPath);
+  if (data.length > maxBytes) throw new Error("Файл больше 100 МБ");
+  let source =
+    extension !== ".obj"
+      ? await readGltf(
+          data,
+          await createResourceReader(inputPath, maxBytes - data.length, resourceRoot),
+          extension === ".glb",
+        )
+      : readObj(data);
+  if (
+    extension === ".obj" &&
+    (source.materialLibraries.length || source.geometries.some((geo) => geo.materialName))
+  ) {
+    source = await loadObjMaterials(
+      source,
+      await createResourceReader(inputPath, maxBytes - data.length, resourceRoot),
+    );
+  }
+  return source;
+}
+
 export async function convertFile(
   inputPath,
   targetFormat,
@@ -21,38 +48,12 @@ export async function convertFile(
   processTextures,
 ) {
   const format = typeof targetFormat === "string" ? targetFormat.toUpperCase() : "";
-  const readers = {
-    ".obj": readObj,
-    ".glb": readGltf,
-  };
   const meshOnly = format === "STL" || format === "PLY";
-  const reader = Object.hasOwn(readers, extname(inputPath).toLowerCase())
-    ? readers[extname(inputPath).toLowerCase()]
-    : null;
-  if (!reader) throw new Error("Поддерживается чтение только OBJ и GLB");
+  if (![".obj", ".glb"].includes(extname(inputPath).toLowerCase()))
+    throw new Error("Поддерживается чтение только OBJ и GLB");
   if (format !== "OBJ" && format !== "GLB" && !meshOnly)
     throw new Error("Выберите целевой формат OBJ, GLB, STL или PLY");
-  const maxBytes = 100 * 1024 * 1024;
-  if ((await stat(inputPath)).size > maxBytes) throw new Error("Файл больше 100 МБ");
-  const data = await readFile(inputPath);
-  if (data.length > maxBytes) throw new Error("Файл больше 100 МБ");
-  let source =
-    reader === readGltf
-      ? await readGltf(
-          data,
-          await createResourceReader(inputPath, maxBytes - data.length, resourceRoot),
-          extname(inputPath).toLowerCase() === ".glb",
-        )
-      : reader(data);
-  if (
-    reader === readObj &&
-    (source.materialLibraries.length || source.geometries.some((geo) => geo.materialName))
-  ) {
-    source = await loadObjMaterials(
-      source,
-      await createResourceReader(inputPath, maxBytes - data.length, resourceRoot),
-    );
-  }
+  const source = await readModelSource(inputPath, resourceRoot);
   const { losses } = source;
   const before = summarizeGeometry(source.geometries);
   const sourceDefects = [...(source.defects ?? []), ...inspectGeometry(source.geometries)];

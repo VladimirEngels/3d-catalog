@@ -5,10 +5,23 @@ import { requireAuth } from "../../middleware/auth";
 import { requireTeamRole } from "../../middleware/team-access";
 import { readId } from "../../validation";
 import { readStructuralReport } from "./report";
+import { getSourceReport } from "./source-report";
 import { posix } from "node:path";
 import { absolutePath } from "../../storage";
 
 export const qualityRouter = Router();
+
+qualityRouter.get(
+  "/teams/:teamId/models/:modelId/quality/source/:versionNumber",
+  requireAuth,
+  requireTeamRole("viewer"),
+  async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(await getSourceReport(
+      res.locals.team.id, readId(req.params.modelId), readId(req.params.versionNumber),
+    ));
+  },
+);
 
 interface CheckRow {
   job_id: number;

@@ -35,7 +35,7 @@ export function faceNormal(a, b, c) {
   return [y * w - z * v, z * u - x * w, x * v - y * u];
 }
 
-export function inspectGeometry(geometries) {
+export function inspectGeometry(geometries, { checkUv = true } = {}) {
   const vertices = new Map();
   const edges = new Map();
   let zeroArea = 0;
@@ -44,7 +44,7 @@ export function inspectGeometry(geometries) {
 
   for (const original of geometries) {
     const geo = original.skin ? bakeSkin(original) : original;
-    if (!geo.uvs?.length) withoutUv += geo.faces.length;
+    if (checkUv && !geo.uvs?.length) withoutUv += geo.faces.length;
     // Equal positions can have different indices at a seam between materials or UV islands.
     const welded = geo.vertices.map((vertex) => {
       const key = vertex.join(",");

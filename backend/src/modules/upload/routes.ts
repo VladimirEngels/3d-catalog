@@ -7,6 +7,7 @@ import { requireTeamRole } from "../../middleware/team-access";
 import { readId } from "../../validation";
 import * as service from "./service";
 import { uploadTempFolder } from "./temporary-files";
+import { getSourceReport } from "../quality/source-report";
 
 export const uploadRouter = Router();
 
@@ -41,6 +42,7 @@ uploadRouter.post(
         collectionId: req.body.collectionId,
       });
       res.status(201).json(result);
+      void getSourceReport(res.locals.team.id, result.modelId, 1).catch(() => {});
     } finally {
       await rm(req.file.path, { force: true });
     }
@@ -58,16 +60,18 @@ uploadRouter.post(
     }
     try {
       const team = res.locals.team;
+      const modelId = readId(req.params.modelId);
       const file = { originalName: req.file.originalname, path: req.file.path };
       const result = await service.addVersion(
         res.locals.user,
         team.id,
         team.role,
-        readId(req.params.modelId),
+        modelId,
         file,
         req.body.comment,
       );
       res.status(201).json(result);
+      void getSourceReport(team.id, modelId, result.versionNumber).catch(() => {});
     } finally {
       await rm(req.file.path, { force: true });
     }
