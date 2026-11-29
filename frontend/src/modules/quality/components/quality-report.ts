@@ -2,6 +2,7 @@ import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { formatMoment } from "@shared/ui/format";
 import { explainVisualReport, getQualityReports, getSourceReport, type QualityReport, type GeometrySummary } from "../api";
+import { buildVisualComparison } from "./visual-comparison";
 import "../quality.css";
 
 function buildIssue(level: "ok" | "warn" | "err", mark: string, text: string): HTMLElement {
@@ -41,9 +42,9 @@ function buildPanels(
   return h(
     "div",
     {},
-    buildUpscale(report, teamId, modelId),
     buildVisual(report, teamId, modelId),
     panels,
+    buildUpscale(report, teamId, modelId),
   );
 }
 
@@ -51,8 +52,7 @@ function buildUpscale(report: QualityReport, teamId: number, modelId: number): H
   if (!report.upscale) return null;
   const panel = h(
     "div",
-    { class: "panel" },
-    h("h3", {}, "Увеличение цветовых текстур ×4"),
+    { class: "qc-upscale-content" },
     h(
       "p",
       { class: "muted" },
@@ -86,86 +86,19 @@ function buildUpscale(report: QualityReport, teamId: number, modelId: number): H
       ),
     );
   });
-  return panel;
+  return h("details", { class: "panel qc-upscale" },
+    h("summary", {}, "Увеличение цветовых текстур ×4",
+      h("span", { class: "muted" }, "Текстур в отчёте: " + report.upscale.items.length)),
+    panel,
+  );
 }
 
 function buildVisual(report: QualityReport, teamId: number, modelId: number): HTMLElement | null {
   const visual = report.visual;
   if (!visual) return null;
   if (visual.status === "unavailable") return h("div", { class: "note warn" }, visual.message);
-  const names: Record<string, string> = {
-    front: "Спереди",
-    back: "Сзади",
-    left: "Слева",
-    right: "Справа",
-    top: "Сверху",
-    bottom: "Снизу",
-  };
-  const panel = h(
-    "div",
-    { class: "panel visual-report" },
-    h("h3", {}, "Визуальная похожесть"),
-    h(
-      "div",
-      { class: `big-score ${visual.score >= GOOD_SCORE ? "ok" : "warn"}` },
-      `${visual.score.toFixed(2)} %`,
-    ),
-    h("p", {}, `${visual.method}. Порог проверки человеком — ${visual.threshold} %.`),
-    h(
-      "p",
-      { class: "muted" },
-      "Одинаковые камера, масштаб и освещение; неподвижная поза. Полностью пустые окна фона исключены. Оценка изображений не гарантирует сохранность всех данных модели.",
-    ),
-    visual.score < visual.threshold
-      ? h("div", { class: "note warn" }, "Оценка ниже порога — проверьте модель вручную")
-      : null,
-  );
-  const views = visual.views;
-  if (views.length === 0) return panel;
-
-  const image = (title: string) => h("img", { alt: title }) as HTMLImageElement;
-  const beforeImage = image("Исходная модель");
-  const afterImage = image("Результат");
-  const viewName = h("strong");
-  const viewScore = h("span");
-  const previous = h(
-    "button",
-    { class: "btn", type: "button", "aria-label": "Предыдущий ракурс" },
-    "←",
-  );
-  const next = h(
-    "button",
-    { class: "btn", type: "button", "aria-label": "Следующий ракурс" },
-    "→",
-  );
-  const picture = (title: string, img: HTMLImageElement) =>
-    h("figure", {}, h("figcaption", {}, title), img);
-  let currentView = 0;
-  function showView(index: number): void {
-    currentView = (index + views.length) % views.length;
-    const view = views[currentView];
-    const name = names[view.name] ?? view.name;
-    viewName.textContent = `${name} · ${currentView + 1} из ${views.length}`;
-    viewScore.textContent =
-      view.score === null ? "Нет видимой поверхности" : `${view.score.toFixed(2)} %`;
-    beforeImage.src = `/api/teams/${teamId}/models/${modelId}/quality/${report.jobId}/images/before/${view.index}`;
-    afterImage.src = `/api/teams/${teamId}/models/${modelId}/quality/${report.jobId}/images/after/${view.index}`;
-    beforeImage.alt = `Исходная модель: ${name}`;
-    afterImage.alt = `Результат: ${name}`;
-  }
-  previous.addEventListener("click", () => showView(currentView - 1));
-  next.addEventListener("click", () => showView(currentView + 1));
-  panel.append(
-    h(
-      "div",
-      { class: "visual-navigation" },
-      previous,
-      h("div", { class: "visual-position", "aria-live": "polite" }, viewName, viewScore),
-      next,
-    ),
-    h("div", { class: "visual-pair" }, picture("Исходная модель", beforeImage), picture("Результат", afterImage)),
-  );
-  showView(0);
+  const imageBase = `/api/teams/${teamId}/models/${modelId}/quality/${report.jobId}/images`;
+  const panel = buildVisualComparison(visual, imageBase);
   if (report.canExplainVisual) panel.append(buildVisualExplanation(teamId, modelId, report.jobId));
   return panel;
 }
