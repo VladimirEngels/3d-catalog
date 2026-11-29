@@ -324,20 +324,18 @@ function showCatalog(teamId: number): void {
   bulkBar.hidden = true;
   document.body.append(bulkBar);
 
-  const selection = can(session, "collections")
-    ? {
-        isSelected: (id: number) => selected.has(id),
-        toggle: (id: number) => {
-          if (selected.has(id)) {
-            selected.delete(id);
-          } else {
-            selected.add(id);
-          }
-          renderResults();
-          renderBulkBar();
-        },
+  const selection = {
+    isSelected: (id: number) => selected.has(id),
+    toggle: (id: number) => {
+      if (selected.has(id)) {
+        selected.delete(id);
+      } else {
+        selected.add(id);
       }
-    : null;
+      renderResults();
+      renderBulkBar();
+    },
+  };
 
   function clearSelection(): void {
     selected.clear();
@@ -352,7 +350,7 @@ function showCatalog(teamId: number): void {
       openAddToCollectionDialog(teamId, [...selected], async () => {
         clearSelection();
         collections = await getCollections(teamId);
-      });
+      }, can(session, "collections"));
     });
     const closeButton = h(
       "button",
@@ -381,7 +379,7 @@ function showCatalog(teamId: number): void {
     addButton.className = "btn small";
     bulkBar.replaceChildren(
       h("span", {}, `Выбрано: ${selected.size}`),
-      convertButton,
+      ...(can(session, "convert") ? [convertButton] : []),
       addButton,
       closeButton,
     );

@@ -78,11 +78,17 @@ export function getModelView(teamId: number, modelId: number, versionId?: number
   return request("GET", `/teams/${teamId}/models/${modelId}/view${version}`);
 }
 
+export type CollectionVisibility = "shared" | "private";
+
 export interface Collection {
   id: number;
   name: string;
   modelCount: number;
   previewModels: number[];
+  visibility: CollectionVisibility;
+  createdAt: string;
+  canManage: boolean;
+  canChangeVisibility: boolean;
 }
 
 export function getCollections(teamId: number): Promise<Collection[]> {
@@ -92,8 +98,13 @@ export function getCollections(teamId: number): Promise<Collection[]> {
 export function createCollection(
   teamId: number,
   name: string,
+  visibility: CollectionVisibility,
 ): Promise<{ id: number; name: string }> {
-  return request("POST", `/teams/${teamId}/collections`, { name });
+  return request("POST", `/teams/${teamId}/collections`, { name, visibility });
+}
+
+export function setCollectionVisibility(teamId: number, id: number, visibility: CollectionVisibility): Promise<void> {
+  return request("PATCH", `/teams/${teamId}/collections/${id}`, { visibility });
 }
 
 export function renameCollection(
@@ -173,7 +184,7 @@ export interface ModelCard {
   canEdit: boolean;
   canDelete: boolean;
   tags: { name: string; isAuto: boolean }[];
-  collections: { id: number; name: string }[];
+  collections: { id: number; name: string; visibility: CollectionVisibility }[];
   current: {
     versionId: number;
     versionNumber: number;

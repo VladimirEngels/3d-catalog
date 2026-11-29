@@ -1,0 +1,23 @@
+.collection-form { display: grid; gap: 14px; }
+.collection-visibility { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.collection-visibility legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.collection-visibility label {
+  display: grid;
+  grid-template-columns: 18px 20px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms;
+}
+.collection-visibility label:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.collection-visibility label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.collection-visibility label:has(:disabled) { opacity: .65; cursor: default; }
+.collection-visibility input { margin: 0; accent-color: var(--accent-fill); }
+.collection-visibility small { display: block; color: var(--text-muted); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .collection-visibility label { transition: none; } }

@@ -119,7 +119,7 @@ function buildInfoPanel(teamId: number, card: ModelCard, activeResult?: ModelFil
         collection.name,
       ),
     );
-    if (canManageCollections) {
+    if (canManageCollections || collection.visibility === "private") {
       const remove = h(
         "button",
         {
@@ -144,10 +144,10 @@ function buildInfoPanel(teamId: number, card: ModelCard, activeResult?: ModelFil
   if (card.collections.length === 0) {
     collections.append(h("span", { class: "panel-empty" }, "Не входит в коллекции"));
   }
-  if (canManageCollections) {
+  if (session.team) {
     const addButton = h("button", { class: "btn link pill-add", type: "button" }, "+ в коллекцию");
     addButton.addEventListener("click", () =>
-      openAddToCollectionDialog(teamId, [card.id], () => location.reload()),
+      openAddToCollectionDialog(teamId, [card.id], () => location.reload(), canManageCollections),
     );
     collections.append(addButton);
   }
