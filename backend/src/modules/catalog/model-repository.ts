@@ -89,14 +89,16 @@ export async function listTags(modelId: number): Promise<{ name: string; is_auto
 
 export async function listModelCollections(
   modelId: number,
-): Promise<{ id: number; name: string }[]> {
-  const result = await db.query<{ id: number; name: string }>(
-    `SELECT c.id, c.name
+  teamId: number,
+  userId: number,
+): Promise<{ id: number; name: string; visibility: "shared" | "private" }[]> {
+  const result = await db.query<{ id: number; name: string; visibility: "shared" | "private" }>(
+    `SELECT c.id, c.name, c.visibility
      FROM collection_models cm
      JOIN collections c ON c.id = cm.collection_id
-     WHERE cm.model_id = $1
+     WHERE cm.model_id = $1 AND c.team_id = $2 AND (c.visibility = 'shared' OR c.creator_id = $3)
      ORDER BY c.name`,
-    [modelId],
+    [modelId, teamId, userId],
   );
   return result.rows;
 }

@@ -68,9 +68,10 @@ modelRouter.get(
     const versions = await repository.listVersions(model.id);
     const current = versions[0];
 
+    res.set("Cache-Control", "private, no-store");
     const [tags, collections, materials, files, textures] = await Promise.all([
       repository.listTags(model.id),
-      repository.listModelCollections(model.id),
+      repository.listModelCollections(model.id, res.locals.team.id, res.locals.user.id),
       repository.listMaterials(current.id),
       repository.listCardFiles(model.id, current.id),
       repository.listAllVersionTextures(current.id),

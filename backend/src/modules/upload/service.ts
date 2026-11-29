@@ -145,9 +145,9 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
   return storeFile(teamId, request.file, async (client, prepared) => {
     if (
       collectionId !== null &&
-      !(await repository.collectionExists(client, teamId, collectionId))
+      !(await repository.collectionExists(client, teamId, collectionId, user.id))
     ) {
-      throw new AppError(400, "Такой коллекции в команде нет");
+      throw new AppError(404, "Коллекция не найдена");
     }
 
     const modelId = await repository.insertModel(

@@ -136,6 +136,9 @@ CREATE TABLE collections (
   id serial,
   team_id integer NOT NULL,
   name varchar(100) NOT NULL CHECK (btrim(name) <> ''),
+  creator_id integer REFERENCES users (id) ON DELETE SET NULL,
+  visibility varchar(7) NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
+  CHECK (visibility = 'shared' OR creator_id IS NOT NULL),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
 );
@@ -232,6 +235,7 @@ CREATE INDEX ON textures (source_texture_id);
 CREATE INDEX ON materials (version_id);
 CREATE INDEX ON model_tags (tag_id);
 CREATE INDEX ON collections (team_id);
+CREATE INDEX collections_private_creator_idx ON collections (team_id, creator_id) WHERE visibility = 'private';
 CREATE INDEX ON collection_models (model_id);
 CREATE INDEX ON conversion_jobs (version_id);
 CREATE INDEX ON conversion_jobs (created_by);

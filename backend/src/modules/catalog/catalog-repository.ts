@@ -64,7 +64,7 @@ function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, "\\$&");
 }
 
-export async function listModels(teamId: number, filters: CatalogFilters): Promise<CatalogRow[]> {
+export async function listModels(teamId: number, filters: CatalogFilters, userId: number): Promise<CatalogRow[]> {
   const params: unknown[] = [teamId];
   const conditions = ["m.team_id = $1"];
 
@@ -112,7 +112,9 @@ export async function listModels(teamId: number, filters: CatalogFilters): Promi
   }
   if (filters.collectionId !== null) {
     conditions.push(
-      `EXISTS (SELECT 1 FROM collection_models cm WHERE cm.model_id = m.id AND cm.collection_id = ${param(filters.collectionId)})`,
+      `EXISTS (SELECT 1 FROM collection_models cm JOIN collections c ON c.id = cm.collection_id
+        WHERE cm.model_id = m.id AND c.team_id = m.team_id AND c.id = ${param(filters.collectionId)}
+          AND (c.visibility = 'shared' OR c.creator_id = ${param(userId)}))`,
     );
   }
   if (filters.days !== null) {

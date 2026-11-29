@@ -54,6 +54,21 @@ docker compose down
 docker compose exec app node --import tsx src/make-admin.ts user@example.com
 ```
 
+### Обновление базы для личных коллекций
+
+Если база уже создавалась до появления личных коллекций, примените миграцию из корня
+проекта и пересоберите приложение. Новая база получает эти поля из `schema.sql`.
+
+```powershell
+docker compose up -d --wait db
+Get-Content -Raw backend/migrations/001-collection-visibility.sql | docker compose exec -T db psql -U catalog -d catalog_3d -v ON_ERROR_STOP=1
+docker compose up -d --build app
+```
+
+При локальном PostgreSQL выполните тот же SQL-файл через
+`psql -v ON_ERROR_STOP=1 -f backend/migrations/001-collection-visibility.sql` с параметрами
+подключения своей базы. Миграция сохраняет прежние коллекции общими.
+
 ## Резервное копирование в Windows
 
 Сценарий `docker/backup.ps1` создаёт копию базы PostgreSQL и файлов моделей

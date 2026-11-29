@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { findVersion } from "./model-repository";
 import { extname } from "node:path";
 import { AppError } from "../../errors";
+import { db } from "../../db";
 import { requireAuth } from "../../middleware/auth";
 import { requireTeamRole } from "../../middleware/team-access";
 import { absolutePath } from "../../storage";
@@ -62,7 +63,16 @@ catalogRouter.get(
   requireTeamRole("viewer"),
   async (req, res) => {
     const teamId = res.locals.team.id;
-    const rows = await repository.listModels(teamId, readFilters(req));
+    const filters = readFilters(req);
+    if (filters.collectionId !== null) {
+      res.set("Cache-Control", "private, no-store");
+      const collection = await db.query(
+        "SELECT 1 FROM collections WHERE id = $1 AND team_id = $2 AND (visibility = 'shared' OR creator_id = $3)",
+        [filters.collectionId, teamId, res.locals.user.id],
+      );
+      if (!collection.rows.length) throw new AppError(404, "Коллекция не найдена");
+    }
+    const rows = await repository.listModels(teamId, filters, res.locals.user.id);
     const facets = await repository.getFacets(teamId);
 
     res.json({
