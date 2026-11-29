@@ -81,6 +81,20 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
   const readView = (): CameraView => ({ position: camera.position.clone(), target: controls.target.clone() });
   const cancelFlight = () => { flight = undefined; };
   controls.addEventListener("start", cancelFlight);
+  function zoomDuringDrag(event: WheelEvent): void {
+    // OrbitControls skips wheel input during a drag and leaves the event uncanceled.
+    if (event.defaultPrevented || !controls.enabled || !controls.enableZoom) return;
+    event.preventDefault();
+    const units = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 100 : 1;
+    const delta = event.deltaY * units;
+    if (!delta) return;
+    cancelFlight();
+    const scale = Math.pow(0.95, controls.zoomSpeed * Math.abs(delta) / 100);
+    if (delta < 0) controls.dollyIn(scale);
+    else controls.dollyOut(scale);
+  }
+  renderer.domElement.addEventListener("wheel", zoomDuringDrag, { passive: false });
   renderer.domElement.addEventListener("dblclick", () => {
     cancelFlight();
     controls.reset();
@@ -201,6 +215,7 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
     }
     renderer.setAnimationLoop(null);
     resizeObserver.disconnect();
+    renderer.domElement.removeEventListener("wheel", zoomDuringDrag);
     controls.dispose();
     renderer.dispose();
     renderer.domElement.remove();
