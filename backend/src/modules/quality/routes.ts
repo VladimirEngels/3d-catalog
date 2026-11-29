@@ -34,17 +34,6 @@ qualityRouter.get(
   },
 );
 
-interface CheckRow {
-  job_id: number;
-  source_version_number: number;
-  target_format: string;
-  source_format: string;
-  finished_at: Date | null;
-  similarity_percent: string;
-  needs_review: boolean;
-  check_id: number;
-}
-
 qualityRouter.get(
   "/teams/:teamId/models/:modelId/quality",
   requireAuth,
@@ -61,23 +50,6 @@ qualityRouter.get(
     if (model.rows.length === 0) {
       throw new AppError(404, "Модель не найдена");
     }
-
-    const checks = await db.query<CheckRow>(
-      `SELECT j.id AS job_id, v.version_number AS source_version_number,
-            j.target_format, j.finished_at, q.id AS check_id, q.similarity_percent, q.needs_review,
-            (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS source_format
-     FROM model_versions v
-     JOIN conversion_jobs j ON j.version_id = v.id
-     JOIN quality_checks q ON q.job_id = j.id
-     WHERE v.model_id = $1
-     ORDER BY q.created_at DESC, q.id DESC`,
-      [modelId],
-    );
-
-    const issues = await db.query<{ check_id: number; kind: "loss" | "defect"; message: string }>(
-      "SELECT check_id, kind, message FROM quality_issues WHERE check_id = ANY($1) ORDER BY id",
-      [checks.rows.map((check) => check.check_id)],
-    );
 
     const structural = await db.query<{
       job_id: number;
@@ -114,24 +86,7 @@ qualityRouter.get(
           : null;
       }),
     );
-    const legacy = checks.rows.map((check) => {
-      const own = issues.rows.filter((issue) => issue.check_id === check.check_id);
-      return {
-        jobId: check.job_id,
-        sourceVersionNumber: check.source_version_number,
-        sourceFormat: check.source_format,
-        targetFormat: check.target_format,
-        finishedAt: check.finished_at,
-        similarity: Number(check.similarity_percent),
-        method: "demo",
-        needsReview: check.needs_review,
-        losses: own.filter((issue) => issue.kind === "loss").map((issue) => issue.message),
-        defects: own.filter((issue) => issue.kind === "defect").map((issue) => issue.message),
-      };
-    });
-    const measured = generated.filter((report) => report !== null);
-    const measuredIds = new Set(measured.map((report) => report.jobId));
-    const reports = [...measured, ...legacy.filter((report) => !measuredIds.has(report.jobId))];
+    const reports = generated.filter((report) => report !== null);
     reports.sort(
       (a, b) => new Date(b.finishedAt ?? 0).getTime() - new Date(a.finishedAt ?? 0).getTime(),
     );

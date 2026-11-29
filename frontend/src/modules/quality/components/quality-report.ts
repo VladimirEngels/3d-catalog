@@ -4,9 +4,6 @@ import { formatMoment } from "@shared/ui/format";
 import { explainVisualReport, getQualityReports, getSourceReport, type QualityReport, type GeometrySummary } from "../api";
 import "../quality.css";
 
-const GOOD_SCORE = 80;
-const BAD_SCORE = 50;
-
 function buildIssue(level: "ok" | "warn" | "err", mark: string, text: string): HTMLElement {
   return h("li", { class: level }, h("span", { class: "mark" }, mark), h("div", {}, text));
 }
@@ -24,28 +21,7 @@ function showDefects(list: HTMLElement, messages: string[], sourceWarnings: stri
 function buildPanels(
   report: QualityReport, teamId: number, modelId: number, defects: HTMLElement,
 ): HTMLElement {
-  let level = "err";
-  if (report.similarity !== null && report.similarity >= GOOD_SCORE) {
-    level = "ok";
-  } else if (report.similarity !== null && report.similarity >= BAD_SCORE) {
-    level = "warn";
-  }
-
-  const scorePanel =
-    report.method !== "demo" && report.before && report.after
-      ? buildMetrics(report.before, report.after, report.needsReview)
-      : h(
-          "div",
-          { class: "panel" },
-          h("h3", {}, "Оценка похожести"),
-          h("div", { class: "note warn" }, "Демонстрационный отчёт: оценка подготовлена заранее."),
-          h(
-            "div",
-            { class: `big-score ${level}` },
-            report.similarity === null ? "—" : `${Math.round(report.similarity)} %`,
-          ),
-          report.needsReview ? h("div", { class: "note warn" }, "Нужна проверка человеком") : null,
-        );
+  const scorePanel = buildMetrics(report.before, report.after, report.needsReview);
 
   const losses = h("ul", { class: "issues" });
   for (const message of report.losses) {
@@ -301,7 +277,7 @@ export function showQualityReport(
     conversion,
   );
   const conversionReport = showConversionReport(
-    conversion, teamId, modelId, jobId, currentVersionNumber, resultNumber,
+    conversion, teamId, modelId, jobId, resultNumber,
   );
   async function loadSource(): Promise<void> {
     sourceStatus.replaceChildren(h("p", { class: "muted" }, "Проверяем исходный файл…"));
@@ -355,7 +331,6 @@ async function showConversionReport(
   teamId: number,
   modelId: number,
   jobId: number | null,
-  currentVersionNumber: number,
   resultNumber?: number,
 ): Promise<{ report: QualityReport; defects: HTMLElement } | undefined> {
   let reports: QualityReport[];
@@ -368,10 +343,7 @@ async function showConversionReport(
     return;
   }
 
-  const report =
-    jobId === null
-      ? reports.find((item) => item.sourceVersionNumber === currentVersionNumber && item.method === "demo")
-      : reports.find((item) => item.jobId === jobId);
+  const report = reports.find((item) => item.jobId === jobId);
   if (jobId === null && !report) {
     container.replaceChildren(
       h(

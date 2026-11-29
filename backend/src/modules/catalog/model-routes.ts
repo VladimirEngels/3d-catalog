@@ -50,19 +50,13 @@ function fileForClient(file: CardFileRow) {
 function texturesForClient(textures: TextureRow[]) {
   return textures
     .filter((texture) => texture.source_texture_id === null)
-    .map((texture) => {
-      const improved = textures.find((item) => item.source_texture_id === texture.id);
-      return {
-        id: texture.id,
-        name: texture.file_name,
-        width: texture.width,
-        height: texture.height,
-        sizeBytes: Number(texture.size_bytes),
-        improved: improved
-          ? { id: improved.id, width: improved.width, height: improved.height }
-          : null,
-      };
-    });
+    .map((texture) => ({
+      id: texture.id,
+      name: texture.file_name,
+      width: texture.width,
+      height: texture.height,
+      sizeBytes: Number(texture.size_bytes),
+    }));
 }
 
 modelRouter.get(

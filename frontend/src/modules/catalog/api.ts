@@ -152,7 +152,6 @@ export interface ModelTexture {
   width: number;
   height: number;
   sizeBytes: number;
-  improved: { id: number; width: number; height: number } | null;
 }
 
 export interface ModelVersion {

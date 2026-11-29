@@ -43,6 +43,11 @@ const QUALITY = `
    FROM conversion_jobs j
    JOIN quality_checks q ON q.job_id = j.id
    WHERE j.version_id = v.id
+     AND EXISTS (
+       SELECT 1 FROM files f
+       WHERE f.job_id = j.id
+         AND f.storage_path LIKE '%/converted-' || j.id || '-%/model.%'
+     )
    ORDER BY q.created_at DESC, q.id DESC
    LIMIT 1)`;
 

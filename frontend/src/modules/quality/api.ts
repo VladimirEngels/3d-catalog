@@ -7,7 +7,7 @@ export interface QualityReport {
   targetFormat: string;
   finishedAt: string | null;
   similarity: number | null;
-  method: "demo" | "structure" | "visual";
+  method: "structure" | "visual";
   canExplainVisual?: boolean;
   visual?:
     | {
@@ -18,8 +18,8 @@ export interface QualityReport {
         views: { name: string; score: number | null; index: number }[];
       }
     | { status: "unavailable"; message: string };
-  before?: GeometrySummary;
-  after?: GeometrySummary;
+  before: GeometrySummary;
+  after: GeometrySummary;
   needsReview: boolean;
   upscale?: {
     model: string;
