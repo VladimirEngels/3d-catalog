@@ -272,12 +272,16 @@
   .sidebar[data-collapsed] .sidebar-end { max-width: 0; }
   .sidebar[data-collapsed] .sidebar-brand { opacity: 0; pointer-events: none; transition: opacity 95ms; }
   .sidebar-brand { transition: opacity 100ms 110ms; }
-  .sidebar[data-collapsed] .sidebar-group-label { max-height: 0; margin: 0; }
-  .sidebar[data-collapsed] .sidebar-group + .sidebar-group {
-    margin-top: 12px;
-    padding-top: 8px;
-    border-top: 1px solid var(--sidebar-border);
+  .sidebar-group + .sidebar-group a:first-of-type::before {
+    content: "";
+    position: absolute;
+    inset: -16px 0 auto;
+    height: 1px;
+    background: var(--sidebar-border);
+    opacity: 0;
+    transition: opacity 150ms;
   }
+  .sidebar[data-collapsed] .sidebar-group + .sidebar-group a:first-of-type::before { opacity: 1; }
   :root[data-menu="right"] .sidebar-popover { left: auto; right: anchor(right); }
   :root[data-menu="right"] .sidebar-tip { left: auto; right: calc(anchor(left) + 8px); }
 }
