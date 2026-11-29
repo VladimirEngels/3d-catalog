@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
 import { imageSimilarity } from "/image-score.js";
 
 async function loadModel(description) {
@@ -21,6 +23,11 @@ async function loadModel(description) {
   let model;
   if (description.format === "GLB") {
     model = (await new GLTFLoader(manager).loadAsync(description.url)).scene;
+  } else if (description.format === "STL" || description.format === "PLY") {
+    const loader = description.format === "STL" ? new STLLoader(manager) : new PLYLoader(manager);
+    const geometry = await loader.loadAsync(description.url);
+    if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
+    model = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
   } else {
     const libraries = [];
     for (const url of description.materials) {

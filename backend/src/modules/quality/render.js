@@ -19,7 +19,7 @@ function inside(root, path) {
 }
 
 async function describe(path, root, prefix) {
-  const format = extname(path).toLowerCase() === ".glb" ? "GLB" : "OBJ";
+  const format = extname(path).slice(1).toUpperCase();
   const url = (name) => prefix + relative(root, name).split(sep).map(encodeURIComponent).join("/");
   const materials =
     format === "OBJ"
