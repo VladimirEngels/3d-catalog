@@ -72,7 +72,7 @@ function buildAction(job: Job): HTMLElement | null {
     const button = h("button", { class: "btn small", type: "button" }, "Отменить");
     button.addEventListener("click", async () => {
       const agreed = await confirmAction(
-        "Отменить обработку?",
+        "Отменить конвертацию?",
         `Модель «${job.modelName}» останется в исходном формате.`,
         "Отменить",
       );
@@ -83,16 +83,13 @@ function buildAction(job: Job): HTMLElement | null {
         await cancelJob(teamId, job.id);
         await load();
       } catch (error) {
-        showMessage("Не удалось отменить обработку", errorText(error));
+        showMessage("Не удалось отменить конвертацию", errorText(error));
       }
     });
     return button;
   }
   if (job.status === "failed") {
     return h("a", { class: "btn small", href: modelPage }, "Открыть модель");
-  }
-  if (job.status === "done" && job.quality !== null && job.resultFileId === null) {
-    return h("a", { class: "btn small", href: `${modelPage}&result=${job.id}#quality` }, "Отчёт");
   }
   if (job.status === "done" && job.resultFileId !== null) {
     return h(
@@ -181,7 +178,7 @@ function render(data: JobsResponse): void {
       data.counts.all === 0
         ? "Выберите модели в каталоге и нажмите «Сменить формат»."
         : "По выбранному фильтру ничего не найдено.";
-    const title = data.counts.all === 0 ? "Здесь пока пусто" : "Пусто";
+    const title = data.counts.all === 0 ? "Конвертаций пока нет" : "Конвертации не найдены";
     content.replaceChildren(h("div", { class: "empty-box" }, h("b", {}, title), text));
     return;
   }
@@ -214,17 +211,17 @@ async function load(): Promise<void> {
     if (currentTab === tab && currentPage === page) render(data);
   } catch (error) {
     content.replaceChildren(
-      h("div", { class: "empty-box" }, h("b", {}, "Не удалось загрузить список"), errorText(error)),
+      h("div", { class: "empty-box" }, h("b", {}, "Не удалось загрузить список конвертаций"), errorText(error)),
     );
   }
 }
 
 main.append(
-  pageHead("Конвертация", "смена формата моделей и результаты обработки"),
+  pageHead("Конвертация", "смена формата моделей и история конвертаций"),
   h(
     "div",
     { class: "demo-note" },
-    "После обработки доступен отчёт по геометрии, визуальной похожести и увеличению цветовых текстур, если оно выбрано. Демонстрационные оценки обозначены отдельно.",
+    "После конвертации доступен отчёт по геометрии, визуальной похожести и увеличению цветовых текстур, если оно выбрано.",
   ),
   tabBar,
   content,

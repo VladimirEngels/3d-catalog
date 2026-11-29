@@ -92,7 +92,7 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
         return;
       }
       const skipped = result.skipped.map((item) => `«${item.name}»: ${item.reason}`).join("; ");
-      showMessage(`Добавлено в очередь: ${result.created.length}`, `Пропущено — ${skipped}.`);
+      showMessage(`Конвертаций в очереди: ${result.created.length}`, `Пропущено — ${skipped}.`);
     } catch (error) {
       errorBox.textContent = errorText(error);
     }
@@ -120,7 +120,7 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
     h(
       "div",
       { class: "demo-note" },
-      "Преобразование выполняется в фоне. Исходная модель сохраняется; результат появится в разделе «Конвертация».",
+      "Конвертация выполняется в фоне. Исходная модель сохраняется; результат появится в разделе «Конвертация».",
     ),
     errorBox,
   );

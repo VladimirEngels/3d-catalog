@@ -118,7 +118,7 @@ conversionRouter.post(
 
     log(
       "INFO",
-      `Задания созданы: команда ${team.id}, ${result.created.length} шт., формат ${targetFormat}`,
+      `Добавлено конвертаций в очередь: ${result.created.length}, команда ${team.id}, формат ${targetFormat}`,
     );
     res.status(201).json(result);
   },
@@ -136,8 +136,6 @@ interface JobRow {
   error_message: string | null;
   created_at: Date;
   finished_at: Date | null;
-  quality: string | null;
-  needs_review: boolean | null;
   result_file_id: number | null;
   result_file_path: string | null;
   jobs_before: string;
@@ -163,14 +161,12 @@ conversionRouter.get(
       `SELECT j.id, m.id AS model_id, m.name AS model_name, v.preview_path IS NOT NULL AS has_preview,
             (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS source_format,
             j.target_format, j.upscale_textures, j.status, j.error_message, j.created_at, j.finished_at,
-            q.similarity_percent AS quality, q.needs_review,
             (SELECT f.id FROM files f WHERE f.job_id = j.id ORDER BY f.id LIMIT 1) AS result_file_id,
             (SELECT f.storage_path FROM files f WHERE f.job_id = j.id ORDER BY f.id LIMIT 1) AS result_file_path,
             (SELECT count(*) FROM conversion_jobs older WHERE older.status = 'queued' AND older.id < j.id) AS jobs_before
      FROM conversion_jobs j
      JOIN model_versions v ON v.id = j.version_id
      JOIN models m ON m.id = v.model_id
-     LEFT JOIN quality_checks q ON q.job_id = j.id
      WHERE m.team_id = $1 AND j.created_by = $2 AND ($3::text[] IS NULL OR j.status = ANY($3))
      ORDER BY j.created_at DESC, j.id DESC
      LIMIT $4 OFFSET $5`,
@@ -193,8 +189,7 @@ conversionRouter.get(
             row.status === "done" && row.result_file_path
               ? await readStructuralReport(row.result_file_path)
               : null;
-          let quality = row.quality === null ? null : Number(row.quality);
-          if (report?.visual?.status === "done") quality = report.visual.score;
+          const quality = report?.visual?.status === "done" ? report.visual.score : null;
           return {
             id: row.id,
             modelId: row.model_id,
@@ -208,7 +203,7 @@ conversionRouter.get(
             createdAt: row.created_at,
             finishedAt: row.finished_at,
             quality,
-            needsReview: report?.needsReview ?? row.needs_review,
+            needsReview: report?.needsReview ?? null,
             resultFileId: row.result_file_id,
             warnings:
               row.status === "done" && row.result_file_path
@@ -250,27 +245,27 @@ conversionRouter.delete(
       [readId(req.params.jobId), team.id],
     );
     if (job.rows.length === 0) {
-      throw new AppError(404, "Запись в очереди не найдена");
+      throw new AppError(404, "Конвертация не найдена");
     }
     const found = job.rows[0];
     if (found.created_by !== user.id && team.role !== "owner") {
       throw new AppError(
         403,
-        "Отменить обработку может тот, кто её запустил, или владелец команды",
+        "Отменить конвертацию может тот, кто её запустил, или владелец команды",
       );
     }
     if (found.status !== "queued") {
-      throw new AppError(409, "Отменить можно только обработку, которая ещё находится в очереди");
+      throw new AppError(409, "Отменить можно только конвертацию, которая ещё находится в очереди");
     }
 
     const deleted = await db.query(
       "DELETE FROM conversion_jobs WHERE id = $1 AND status = 'queued' RETURNING id",
       [found.id],
     );
-    if (!deleted.rows.length) throw new AppError(409, "Обработка уже началась; отменить её нельзя");
+    if (!deleted.rows.length) throw new AppError(409, "Конвертация уже началась; отменить её нельзя");
     await db.query(
       "INSERT INTO action_log (user_id, team_id, action, details) VALUES ($1, $2, 'convert', $3)",
-      [user.id, team.id, `Отменена обработка модели «${found.model_name}»`],
+      [user.id, team.id, `Отменена конвертация модели «${found.model_name}»`],
     );
     res.status(204).end();
   },
