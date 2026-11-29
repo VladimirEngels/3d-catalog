@@ -316,6 +316,10 @@
   text-align: right;
   font-weight: 600;
 }
+.props .material-names {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .tag-list {
   display: flex;
   flex-wrap: wrap;
