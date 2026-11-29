@@ -394,6 +394,7 @@ function buildTabs(
     reportJobId,
     card.current.versionNumber,
     resultNumber,
+    activeResult?.sourceVersionNumber,
   );
   showTextureCompare(texturesPanel, teamId, card.id, card.textures);
 

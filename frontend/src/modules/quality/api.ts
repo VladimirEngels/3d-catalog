@@ -49,3 +49,9 @@ export interface GeometrySummary {
 export function getQualityReports(teamId: number, modelId: number): Promise<QualityReport[]> {
   return request("GET", `/teams/${teamId}/models/${modelId}/quality`);
 }
+
+export function getSourceReport(teamId: number, modelId: number, version: number) {
+  return request<{ warnings: string[] } | { message: string }>(
+    "GET", `/teams/${teamId}/models/${modelId}/quality/source/${version}`,
+  );
+}

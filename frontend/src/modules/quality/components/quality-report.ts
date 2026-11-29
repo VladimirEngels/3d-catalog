@@ -1,7 +1,7 @@
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { formatMoment } from "@shared/ui/format";
-import { getQualityReports, type QualityReport, type GeometrySummary } from "../api";
+import { getQualityReports, getSourceReport, type QualityReport, type GeometrySummary } from "../api";
 import "../quality.css";
 
 const GOOD_SCORE = 80;
@@ -56,7 +56,7 @@ function buildPanels(report: QualityReport, teamId: number, modelId: number): HT
     { class: "qc" },
     scorePanel,
     h("div", { class: "panel" }, h("h3", {}, "Что не сохранилось"), losses),
-    h("div", { class: "panel" }, h("h3", {}, "Ошибки в модели"), defects),
+    h("div", { class: "panel" }, h("h3", {}, "Диагностика и расхождения"), defects),
   );
   return h(
     "div",
@@ -252,7 +252,47 @@ function buildMetrics(
   );
 }
 
-export async function showQualityReport(
+export function showQualityReport(
+  container: HTMLElement,
+  teamId: number,
+  modelId: number,
+  jobId: number | null,
+  currentVersionNumber: number,
+  resultNumber?: number,
+  sourceVersionNumber = currentVersionNumber,
+): void {
+  const sourceStatus = h("div", { "aria-live": "polite" });
+  const conversion = h("div", {});
+  container.replaceChildren(
+    h("section", { class: "panel source-report" },
+      h("h3", {}, `Проверка исходной модели · v${sourceVersionNumber}`),
+      sourceStatus,
+    ),
+    conversion,
+  );
+  async function loadSource(): Promise<void> {
+    sourceStatus.replaceChildren(h("p", { class: "muted" }, "Проверяем исходный файл…"));
+    try {
+      const result = await getSourceReport(teamId, modelId, sourceVersionNumber);
+      if ("message" in result) {
+        sourceStatus.replaceChildren(h("p", { class: "muted" }, result.message));
+      } else {
+        const issues = result.warnings.length
+          ? result.warnings.map((message) => buildIssue("warn", "!", message))
+          : [buildIssue("ok", "✓", "По выполненным проверкам проблем не найдено")];
+        sourceStatus.replaceChildren(h("ul", { class: "issues" }, ...issues));
+      }
+    } catch (error) {
+      const retry = h("button", { class: "btn small", type: "button" }, "Повторить");
+      retry.addEventListener("click", loadSource);
+      sourceStatus.replaceChildren(h("p", { class: "muted" }, errorText(error)), retry);
+    }
+  }
+  void loadSource();
+  void showConversionReport(conversion, teamId, modelId, jobId, currentVersionNumber, resultNumber);
+}
+
+async function showConversionReport(
   container: HTMLElement,
   teamId: number,
   modelId: number,
@@ -279,7 +319,7 @@ export async function showQualityReport(
       h(
         "div",
         { class: "empty-box" },
-        h("b", {}, "Результатов пока нет"),
+        h("b", {}, "Отчёта о конвертации пока нет"),
         "После смены формата текущей версии модели здесь появится отчёт о качестве.",
       ),
     );
