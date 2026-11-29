@@ -27,7 +27,9 @@ async function loadModel(description) {
     const loader = description.format === "STL" ? new STLLoader(manager) : new PLYLoader(manager);
     const geometry = await loader.loadAsync(description.url);
     if (!geometry.getAttribute("normal")) geometry.computeVertexNormals();
-    model = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+    model = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      vertexColors: geometry.hasAttribute("color"),
+    }));
   } else {
     const libraries = [];
     for (const url of description.materials) {

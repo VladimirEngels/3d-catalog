@@ -6,6 +6,7 @@ import { writeGlb } from "./writers/glb.js";
 import { createResourceReader } from "./readers/files.js";
 import { loadObjMaterials } from "./readers/mtl.js";
 import { readGltf } from "./readers/gltf.js";
+import { readMesh } from "./readers/mesh.js";
 import { bakeSkin } from "./core/matrix.js";
 import { summarizeGeometry, compareGeometry, inspectGeometry } from "./core/quality.js";
 import { summarizeWrittenMesh, writeMesh } from "./core/mesh-export.js";
@@ -15,11 +16,13 @@ export { readObj, writeObj, writeGlb };
 
 export async function readModelSource(inputPath, resourceRoot = dirname(inputPath)) {
   const extension = extname(inputPath).toLowerCase();
-  if (![".obj", ".gltf", ".glb"].includes(extension)) throw new Error("Формат не поддерживается");
+  if (![".obj", ".gltf", ".glb", ".stl", ".ply"].includes(extension))
+    throw new Error("Формат не поддерживается");
   const maxBytes = 100 * 1024 * 1024;
   if ((await stat(inputPath)).size > maxBytes) throw new Error("Файл больше 100 МБ");
   const data = await readFile(inputPath);
   if (data.length > maxBytes) throw new Error("Файл больше 100 МБ");
+  if (extension === ".stl" || extension === ".ply") return readMesh(data, extension);
   let source =
     extension !== ".obj"
       ? await readGltf(
@@ -49,14 +52,15 @@ export async function convertFile(
 ) {
   const format = typeof targetFormat === "string" ? targetFormat.toUpperCase() : "";
   const meshOnly = format === "STL" || format === "PLY";
-  if (![".obj", ".glb"].includes(extname(inputPath).toLowerCase()))
-    throw new Error("Поддерживается чтение только OBJ и GLB");
+  if (![".obj", ".glb", ".stl", ".ply"].includes(extname(inputPath).toLowerCase()))
+    throw new Error("Исходная модель должна быть в формате OBJ, GLB, STL или PLY");
   if (format !== "OBJ" && format !== "GLB" && !meshOnly)
     throw new Error("Выберите целевой формат OBJ, GLB, STL или PLY");
   const source = await readModelSource(inputPath, resourceRoot);
   const { losses } = source;
   const before = summarizeGeometry(source.geometries);
-  const sourceDefects = [...(source.defects ?? []), ...inspectGeometry(source.geometries)];
+  const checkUv = ![".stl", ".ply"].includes(extname(inputPath).toLowerCase());
+  const sourceDefects = [...(source.defects ?? []), ...inspectGeometry(source.geometries, { checkUv })];
   let { geometries } = source;
   if (meshOnly) {
     if (geometries.some((geo) => TEXTURE_FIELDS.some((field) => geo[field])))

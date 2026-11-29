@@ -32,7 +32,7 @@ export function startConversionQueue() {
   let leaseLost = false;
   let active: ChildProcess | undefined;
   const canWork = () => !stopping && !leaseLost;
-  async function execute(job: Job, work: string, inputPath: string): Promise<Result> {
+  async function execute(job: Job, work: string, inputPath: string, triangles: number): Promise<Result> {
     return new Promise((done, reject) => {
       const child = fork(resolve(import.meta.dirname, "process-file.js"), [], {
         execArgv: ["--max-old-space-size=512"],
@@ -77,6 +77,7 @@ export function startConversionQueue() {
       child.send(
         {
           inputPath,
+          triangles,
           targetFormat: job.target_format,
           outputDirectory: join(work, "output"),
           resourceRoot: join(work, "input"),
@@ -93,8 +94,8 @@ export function startConversionQueue() {
     let outputFolder = "";
     let published = false;
     try {
-      const context = await db.query<{ team_id: number; allowed: boolean }>(
-        `SELECT m.team_id, (NOT t.is_blocked AND NOT u.is_blocked AND tm.role IN ('member','owner')) AS allowed
+      const context = await db.query<{ team_id: number; allowed: boolean; triangles_count: number }>(
+        `SELECT m.team_id, v.triangles_count, (NOT t.is_blocked AND NOT u.is_blocked AND tm.role IN ('member','owner')) AS allowed
          FROM model_versions v JOIN models m ON m.id=v.model_id JOIN teams t ON t.id=m.team_id
          JOIN users u ON u.id=$2 LEFT JOIN team_members tm ON tm.team_id=t.id AND tm.user_id=u.id WHERE v.id=$1`,
         [job.version_id, job.created_by],
@@ -117,7 +118,7 @@ export function startConversionQueue() {
       const input = join(work, "input");
       const inputPath = await copyVersionPackage(input, job.version_id, files, canWork);
       if (!canWork()) return;
-      const result = await execute(job, work, inputPath);
+      const result = await execute(job, work, inputPath, context.rows[0].triangles_count);
       if (!canWork()) return;
       outputFolder = posix.join(versionFolder, prefix + randomUUID());
       await transaction(async (client) => {

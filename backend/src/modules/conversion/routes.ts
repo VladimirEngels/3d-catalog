@@ -13,8 +13,8 @@ import { readStructuralReport } from "../quality/report";
 
 export const conversionRouter = Router();
 
-const SOURCE_FORMATS = ["OBJ", "GLB"];
-const TARGET_FORMATS = [...SOURCE_FORMATS, "STL", "PLY"];
+const TEXTURE_FORMATS = ["OBJ", "GLB"];
+const FORMATS = [...TEXTURE_FORMATS, "STL", "PLY"];
 const MAX_MODELS_AT_ONCE = 200;
 const PAGE_SIZE = 50;
 
@@ -44,11 +44,11 @@ conversionRouter.post(
     const modelIds = [...new Set(value.map(readId))];
 
     const targetFormat = readText(req.body?.targetFormat);
-    if (!TARGET_FORMATS.includes(targetFormat)) {
+    if (!FORMATS.includes(targetFormat)) {
       throw new AppError(400, "Выберите формат: OBJ, GLB, STL или PLY");
     }
     const upscaleTextures = req.body?.upscaleTextures === true;
-    if (upscaleTextures && !SOURCE_FORMATS.includes(targetFormat)) {
+    if (upscaleTextures && !TEXTURE_FORMATS.includes(targetFormat)) {
       throw new AppError(400, "Увеличение текстур доступно для результатов OBJ и GLB");
     }
     if (upscaleTextures) {
@@ -88,8 +88,10 @@ conversionRouter.post(
       const skipped: { name: string; reason: string }[] = [];
 
       for (const model of models.rows) {
-        if (!SOURCE_FORMATS.includes(model.format)) {
-          skipped.push({ name: model.name, reason: "Исходная модель должна быть в формате OBJ или GLB" });
+        if (!FORMATS.includes(model.format)) {
+          skipped.push({ name: model.name, reason: "Исходная модель должна быть в формате OBJ, GLB, STL или PLY" });
+        } else if (upscaleTextures && !TEXTURE_FORMATS.includes(model.format)) {
+          skipped.push({ name: model.name, reason: "Увеличение текстур доступно для исходников OBJ и GLB" });
         } else if (model.format === targetFormat && !upscaleTextures) {
           skipped.push({ name: model.name, reason: `модель уже в формате ${targetFormat}` });
         } else if (model.has_same_job) {

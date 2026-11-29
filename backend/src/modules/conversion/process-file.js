@@ -1,7 +1,7 @@
 import { convertFile } from "../../../../converter/index.js";
 import { readdir, stat } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import yazl from "yazl";
 import { compareModelImages } from "../quality/render.js";
@@ -10,7 +10,7 @@ import { upscaleTextures } from "./upscale.js";
 process.on("disconnect", () => process.exit(1));
 process.once(
   "message",
-  async ({ inputPath, targetFormat, outputDirectory, resourceRoot, upscale }) => {
+  async ({ inputPath, triangles, targetFormat, outputDirectory, resourceRoot, upscale }) => {
     try {
       let upscaling;
       const processTextures = upscale
@@ -30,6 +30,8 @@ process.once(
         resourceRoot,
         processTextures,
       );
+      if (extname(inputPath).toLowerCase() === ".ply" && result.quality.before.triangles !== triangles)
+        throw new Error("Для конвертации PLY разбейте грани на треугольники или четырёхугольники");
       if (upscaling) result.quality.upscale = upscaling;
       result.quality.visual = await compareModelImages(
         inputPath,
