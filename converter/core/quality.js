@@ -29,8 +29,76 @@ export function summarizeGeometry(geometries) {
   };
 }
 
-export function compareGeometry(before, after, losses) {
+export function faceNormal(a, b, c) {
+  const [x, y, z] = b.map((value, i) => value - a[i]);
+  const [u, v, w] = c.map((value, i) => value - a[i]);
+  return [y * w - z * v, z * u - x * w, x * v - y * u];
+}
+
+export function inspectGeometry(geometries) {
+  const vertices = new Map();
+  const edges = new Map();
+  let zeroArea = 0;
+  let withoutUv = 0;
+  let faceIndex = 0;
+
+  for (const original of geometries) {
+    const geo = original.skin ? bakeSkin(original) : original;
+    if (!geo.uvs?.length) withoutUv += geo.faces.length;
+    // Equal positions can have different indices at a seam between materials or UV islands.
+    const welded = geo.vertices.map((vertex) => {
+      const key = vertex.join(",");
+      if (!vertices.has(key)) vertices.set(key, vertices.size);
+      return vertices.get(key);
+    });
+    for (const face of geo.faces) {
+      faceIndex++;
+      const [a, b, c] = face.map((index) => geo.vertices[index - 1]);
+      if (faceNormal(a, b, c).every((value) => value === 0)) {
+        zeroArea++;
+        continue;
+      }
+      const corners = face.map((index) => welded[index - 1]);
+      for (let i = 0; i < 3; i++) {
+        const from = corners[i];
+        const to = corners[(i + 1) % 3];
+        const forward = from < to;
+        const key = forward ? `${from}:${to}` : `${to}:${from}`;
+        const edge = edges.get(key);
+        if (edge) {
+          edge.count++;
+          edge.direction += forward ? 1 : -1;
+          edge.lastFace = faceIndex;
+        } else {
+          edges.set(key, {
+            count: 1, direction: forward ? 1 : -1, firstFace: faceIndex, lastFace: faceIndex,
+          });
+        }
+      }
+    }
+  }
+  let boundary = 0;
+  let nonManifold = 0;
+  const inconsistent = new Set();
+  for (const edge of edges.values()) {
+    if (edge.count === 1) boundary++;
+    if (edge.count > 2) nonManifold++;
+    if (edge.count === 2 && edge.direction !== 0) {
+      inconsistent.add(edge.firstFace);
+      inconsistent.add(edge.lastFace);
+    }
+  }
   const defects = [];
+  if (zeroArea) defects.push(`Треугольники нулевой площади: ${zeroArea}`);
+  if (boundary) defects.push(`Открытые рёбра: ${boundary}. Возможны дыры или намеренно открытая поверхность`);
+  if (inconsistent.size) defects.push(`Грани с несогласованным направлением: ${inconsistent.size}. Возможны перевёрнутые грани`);
+  if (nonManifold) defects.push(`Рёбра с более чем двумя гранями: ${nonManifold}`);
+  if (withoutUv) defects.push(`Треугольники без UV-координат: ${withoutUv}`);
+  return defects;
+}
+
+export function compareGeometry(before, after, losses, sourceDefects = []) {
+  const defects = [...sourceDefects];
   if (before.triangles !== after.triangles) defects.push("Изменилось количество треугольников");
   const tolerance = Math.max(1, ...before.size) * 0.00001;
   if (

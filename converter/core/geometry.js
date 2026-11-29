@@ -1,3 +1,7 @@
+export const TEXTURE_FIELDS = [
+  "textureBuf", "normalMapBuf", "metallicRoughnessBuf", "emissiveBuf", "occlusionBuf",
+];
+
 export function prepareGeometries(geometries) {
   if (!Array.isArray(geometries) || geometries.length === 0) {
     throw new Error("В модели нет геометрии");
@@ -55,13 +59,8 @@ export function prepareGeometries(geometries) {
         throw new Error("Неверный цвет материала");
       }
     }
-    for (const image of [
-      geo.textureBuf,
-      geo.normalMapBuf,
-      geo.metallicRoughnessBuf,
-      geo.emissiveBuf,
-      geo.occlusionBuf,
-    ]) {
+    for (const field of TEXTURE_FIELDS) {
+      const image = geo[field];
       if (image !== undefined && image !== null) {
         if (
           !Buffer.isBuffer(image) ||

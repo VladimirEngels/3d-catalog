@@ -7,7 +7,9 @@ import { createResourceReader } from "./readers/files.js";
 import { loadObjMaterials } from "./readers/mtl.js";
 import { readGltf } from "./readers/gltf.js";
 import { bakeSkin } from "./core/matrix.js";
-import { summarizeGeometry, compareGeometry } from "./core/quality.js";
+import { summarizeGeometry, compareGeometry, inspectGeometry } from "./core/quality.js";
+import { summarizeWrittenMesh, writeMesh } from "./core/mesh-export.js";
+import { TEXTURE_FIELDS } from "./core/geometry.js";
 
 export { readObj, writeObj, writeGlb };
 
@@ -23,12 +25,13 @@ export async function convertFile(
     ".obj": readObj,
     ".glb": readGltf,
   };
-  const writers = { OBJ: writeObj, GLB: writeGlb };
+  const meshOnly = format === "STL" || format === "PLY";
   const reader = Object.hasOwn(readers, extname(inputPath).toLowerCase())
     ? readers[extname(inputPath).toLowerCase()]
     : null;
   if (!reader) throw new Error("Поддерживается чтение только OBJ и GLB");
-  if (!Object.hasOwn(writers, format)) throw new Error("Выберите целевой формат OBJ или GLB");
+  if (format !== "OBJ" && format !== "GLB" && !meshOnly)
+    throw new Error("Выберите целевой формат OBJ, GLB, STL или PLY");
   const maxBytes = 100 * 1024 * 1024;
   if ((await stat(inputPath)).size > maxBytes) throw new Error("Файл больше 100 МБ");
   const data = await readFile(inputPath);
@@ -52,12 +55,24 @@ export async function convertFile(
   }
   const { losses } = source;
   const before = summarizeGeometry(source.geometries);
+  const sourceDefects = [...(source.defects ?? []), ...inspectGeometry(source.geometries)];
   let { geometries } = source;
-  if (processTextures) geometries = await processTextures(geometries);
+  if (meshOnly) {
+    if (geometries.some((geo) => TEXTURE_FIELDS.some((field) => geo[field])))
+      losses.push(`Текстуры не переносятся при экспорте в ${format}`);
+    if (geometries.some((geo) => geo.materialName || geo.color || geo.colors || geo.pbr))
+      losses.push(`Материалы и цвета не переносятся при экспорте в ${format}`);
+    if (geometries.some((geo) => geo.uvs?.length))
+      losses.push(`UV-координаты не переносятся при экспорте в ${format}`);
+    if (geometries.some((geo) => geo.normals || geo.tangents))
+      losses.push(`Исходные нормали и касательные не переносятся при экспорте в ${format}`);
+  }
+  if (processTextures && !meshOnly) geometries = await processTextures(geometries);
   if (format !== "GLB") {
     if (geometries.some((geo) => geo.skin))
       losses.push("Скелет не сохраняется; в результат записана статическая поза");
     if (
+      !meshOnly &&
       geometries.some(
         (geo) =>
           geo.pbr ||
@@ -70,9 +85,9 @@ export async function convertFile(
       losses.push(
         "Расширенные свойства PBR и дополнительные карты не переносятся в целевой формат",
       );
-    if (geometries.some((geo) => geo.colors))
+    if (!meshOnly && geometries.some((geo) => geo.colors))
       losses.push("Цвета отдельных вершин не переносятся в целевой формат");
-    if (geometries.some((geo) => geo.tangents))
+    if (!meshOnly && geometries.some((geo) => geo.tangents))
       losses.push("Касательные не переносятся в целевой формат");
     geometries = geometries.map((geo) => {
       const result = geo.skin ? bakeSkin(geo) : geo;
@@ -81,10 +96,17 @@ export async function convertFile(
   }
   await mkdir(dirname(outputDirectory), { recursive: true });
   await mkdir(outputDirectory);
+  if (meshOnly) {
+    const path = join(outputDirectory, `model.${format.toLowerCase()}`);
+    await writeMesh(geometries, format, path);
+    const after = summarizeWrittenMesh(await readFile(path), format);
+    const quality = compareGeometry(before, after, [...new Set(losses)], sourceDefects);
+    return { format, path, losses: quality.losses, quality };
+  }
   const result =
     format === "OBJ"
       ? await writeObj(geometries, outputDirectory)
-      : await writers[format](geometries, join(outputDirectory, `model.${format.toLowerCase()}`));
+      : await writeGlb(geometries, join(outputDirectory, "model.glb"));
   const path = result.objPath ?? result.path;
   const written = await readFile(path);
   let restored;
@@ -96,8 +118,11 @@ export async function convertFile(
       await createResourceReader(path, 500 * 1024 * 1024, outputDirectory),
     );
   }
-  const quality = compareGeometry(before, summarizeGeometry(restored.geometries), [
-    ...new Set(losses),
-  ]);
+  const quality = compareGeometry(
+    before,
+    summarizeGeometry(restored.geometries),
+    [...new Set(losses)],
+    [...new Set([...sourceDefects, ...(restored.defects ?? [])])],
+  );
   return { format, path, losses: quality.losses, quality };
 }
