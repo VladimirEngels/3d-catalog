@@ -62,55 +62,55 @@ function buildChoices<K extends keyof SiteSettings>(
 }
 
 const paletteNames: Record<string, string> = {
-  forest: "Лес",
+  default: "По умолчанию",
   ocean: "Море",
   graphite: "Графит",
   plum: "Слива",
   rust: "Ржавчина",
 };
 
-function swatches(colors: Colors): HTMLElement {
-  return h(
-    "span",
-    { class: "swatches" },
-    ...[colors.menu, colors.accent, colors.highlight].map((color) =>
-      h("i", { style: `background:${color}` }),
-    ),
-  );
-}
-
 function buildPalette(): HTMLElement {
   const labels: HTMLElement[] = [];
   const custom = { ...readSettings().customColors };
 
   const pickers = h("div", { class: "color-pickers" });
-  const customSwatches = swatches(custom);
 
   const fields: [keyof Colors, string][] = [
     ["menu", "Меню"],
     ["accent", "Акцент (кнопки, ссылки)"],
     ["highlight", "Выбранный пункт и тёмная тема"],
   ];
-  fields.forEach(([key, title], index) => {
+  fields.forEach(([key, title]) => {
     const input = h("input", { type: "color", value: custom[key] }) as HTMLInputElement;
     input.addEventListener("input", () => {
       custom[key] = input.value;
       changeSetting("customColors", { ...custom });
-      (customSwatches.children[index] as HTMLElement).style.background = input.value;
+      updateSwatches();
     });
     pickers.append(h("label", { class: "color-field" }, input, h("span", {}, title)));
   });
 
   const variants = [
-    ...Object.entries(window.siteSettings.palettes).map(([name, colors]) => ({
+    ...Object.keys(window.siteSettings.palettes).map((name) => ({
       name,
       label: paletteNames[name] ?? name,
-      mark: swatches(colors),
     })),
-    { name: "custom", label: "Свои", mark: customSwatches },
+    { name: "custom", label: "Свои" },
   ];
+  const marks = new Map<string, HTMLElement>();
+  function updateSwatches(): void {
+    const dark = document.documentElement.dataset.theme === "dark";
+    for (const [name, mark] of marks) {
+      const colors = window.siteSettings.paletteColors(name, custom, dark);
+      [colors.menu, colors.accent, colors.highlight].forEach((color, i) => {
+        (mark.children[i] as HTMLElement).style.backgroundColor = color;
+      });
+    }
+  }
 
   const options = variants.map((variant) => {
+    const mark = h("span", { class: "swatches" }, h("i"), h("i"), h("i"));
+    marks.set(variant.name, mark);
     const input = h("input", {
       type: "radio",
       name: "palette",
@@ -122,7 +122,7 @@ function buildPalette(): HTMLElement {
       "label",
       { class: input.checked ? "choice on" : "choice" },
       input,
-      variant.mark,
+      mark,
       h("span", {}, variant.label),
     );
     labels.push(label);
@@ -135,6 +135,11 @@ function buildPalette(): HTMLElement {
     return label;
   });
 
+  updateSwatches();
+  new MutationObserver(updateSwatches).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
   pickers.hidden = readSettings().palette !== "custom";
 
   return h(
@@ -144,7 +149,7 @@ function buildPalette(): HTMLElement {
     h(
       "div",
       { class: "hint" },
-      "Готовый набор или свои цвета. Цвета состояний (готово, ошибка) не меняются.",
+      "Палитра меняет фон, карточки, меню и акценты. Образцы показывают цвета в текущей теме.",
     ),
     h("div", { class: "choices" }, ...options),
     pickers,

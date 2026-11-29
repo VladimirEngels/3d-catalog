@@ -22,6 +22,7 @@ declare global {
       save: (settings: SiteSettings) => void;
       defaults: SiteSettings;
       palettes: Record<string, Colors>;
+      paletteColors: (name: string, customColors: Colors, dark: boolean) => Colors;
     };
   }
 }
