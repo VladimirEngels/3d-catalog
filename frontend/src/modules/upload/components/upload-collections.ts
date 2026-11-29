@@ -5,9 +5,10 @@ import { errorText } from "@shared/ui/form";
 import { icon } from "@shared/ui/icons";
 
 const plural = new Intl.PluralRules("ru");
-export function buildUploadCollections(teamId: number, onChange: () => void) {
-  let collections: Collection[] = [];
-  const ids = new Set<number>();
+export function buildUploadCollections(teamId: number, onChange: () => void, initial?: Pick<Collection, "id" | "name" | "visibility">[]) {
+  let collections: Pick<Collection, "id" | "name" | "visibility">[] = initial ?? [];
+  const ids = new Set(initial?.map(({ id }) => id));
+  const chips = h("div", { class: "upload-chips edit-collection-chips" });
   const label = h("span", { class: "upload-collection-name" }, "Без коллекции");
   const button = h("button", { class: "upload-collection-button", id: "upload-collections-button",
     type: "button", popovertarget: "upload-collections-menu", "aria-label": "Выбрать коллекции" },
@@ -26,6 +27,17 @@ export function buildUploadCollections(teamId: number, onChange: () => void) {
     label.title = label.textContent;
     none.setAttribute("aria-pressed", String(!names.length));
     privateNote.hidden = !collections.some((item) => item.visibility === "private" && ids.has(item.id));
+    if (initial) chips.replaceChildren(...collections.filter((item) => ids.has(item.id)).map((item) => {
+      const remove = h("button", { type: "button", "aria-label": `Убрать коллекцию «${item.name}»` }, icon("close"));
+      remove.addEventListener("click", () => {
+        ids.delete(item.id);
+        const checkbox = checkboxes.get(item.id);
+        if (checkbox) checkbox.checked = false;
+        update();
+        button.focus();
+      });
+      return h("span", { class: "upload-chip" }, icon(item.visibility === "private" ? "lock" : "users"), h("span", {}, item.name), remove);
+    }));
     onChange();
   }
   none.addEventListener("click", () => {
@@ -41,13 +53,18 @@ export function buildUploadCollections(teamId: number, onChange: () => void) {
   });
   async function load(newId?: number): Promise<void> {
     try {
-      collections = (await getCollections(teamId)).filter((collection) => collection.canManage);
+      const available = (await getCollections(teamId)).filter((collection) => collection.canManage);
+      collections = available;
       if (newId !== undefined) ids.add(newId);
+      if (initial && [...ids].some((id) => !available.some((collection) => collection.id === id))) {
+        error.textContent = "Список коллекций изменился. Откройте окно редактирования заново.";
+        return;
+      }
       for (const id of ids) if (!collections.some((collection) => collection.id === id)) ids.delete(id);
       checkboxes.clear();
       menu.replaceChildren(none);
       for (const [visibility, title, symbol] of [["shared", "Общие", "users"], ["private", "Личные", "lock"]] as const) {
-        const items = collections.filter((collection) => collection.visibility === visibility);
+        const items = available.filter((collection) => collection.visibility === visibility);
         if (!items.length) continue;
         const group = h("fieldset", {}, h("legend", {}, icon(symbol), title));
         for (const item of items) {
@@ -62,7 +79,7 @@ export function buildUploadCollections(teamId: number, onChange: () => void) {
         }
         menu.append(group);
       }
-      menu.append(create);
+      if (!initial) menu.append(create);
       error.textContent = "";
       update();
       if (newId !== undefined) button.focus();
@@ -70,11 +87,11 @@ export function buildUploadCollections(teamId: number, onChange: () => void) {
       error.textContent = errorText(cause);
       const retry = h("button", { type: "button", class: "upload-collection-option" }, "Повторить загрузку списка");
       retry.addEventListener("click", () => void load(newId));
-      menu.replaceChildren(none, retry, create);
+      menu.replaceChildren(...(initial ? [retry] : [none, retry, create]));
     }
   }
-  menu.append(none, create);
-  return { ids, load, element: h("section", {},
+  menu.append(...(initial ? [h("p", { class: "muted" }, "Загружаем коллекции…")] : [none, create]));
+  return { ids, load, update, element: h("section", {},
     h("label", { class: "upload-field-title", for: button.id }, "Коллекции", h("small", {}, "Необязательно")),
-    button, menu, privateNote, error) };
+    initial ? chips : null, button, menu, privateNote, error) };
 }

@@ -1,7 +1,8 @@
 import { h } from "@shared/ui/dom";
 import { icon } from "@shared/ui/icons";
 
-export function buildUploadTags(onChange: () => void) {
+export function buildUploadTags(onChange: () => void, initial: { name: string; isAuto: boolean }[] = []) {
+  const automatic = new Set(initial.filter((tag) => tag.isAuto).map((tag) => tag.name));
   const tags = new Set<string>();
   const input = h("input", { id: "upload-tag", type: "text", placeholder: "Введите тег…", autocomplete: "off" }) as HTMLInputElement;
   const list = h("div", { class: "upload-chips" });
@@ -26,7 +27,7 @@ export function buildUploadTags(onChange: () => void) {
     let message = "";
     for (const value of values) {
       const tag = value.trim().toLowerCase();
-      if (!tag || tags.has(tag)) continue;
+      if (!tag || tags.has(tag) || automatic.has(tag)) continue;
       if (tag.length > 50 || tags.size === 20) {
         rejected.push(value);
         message = tag.length > 50 ? long : limit;
@@ -44,6 +45,7 @@ export function buildUploadTags(onChange: () => void) {
   }
   function flush(): boolean {
     input.value = add(input.value.split(/[,\n]+/)).join(", ");
+    onChange();
     return input.value.trim() === "";
   }
   input.addEventListener("keydown", (event) => {
@@ -69,9 +71,11 @@ export function buildUploadTags(onChange: () => void) {
     if (!/[,\n\r;]/.test(value)) return;
     event.preventDefault();
     input.value = add([input.value, ...value.split(/[,\n\r;]+/)]).join(", ");
+    onChange();
   });
   addButton.addEventListener("click", () => { flush(); input.focus(); });
   function recommend(values: string[]): void {
+    values = values.filter((tag) => !automatic.has(tag));
     suggestions.hidden = !values.length;
     const all = h("button", { type: "button", class: "btn link" }, "Добавить все");
     all.addEventListener("click", () => { add(values); input.focus(); });
@@ -83,8 +87,11 @@ export function buildUploadTags(onChange: () => void) {
     }
     suggestions.replaceChildren(h("header", {}, h("strong", {}, "Рекомендуемые теги"), all), controls);
   }
+  for (const tag of automatic) list.append(h("span", { class: "upload-chip upload-auto-tag", title: "Автоматический тег" },
+    h("span", {}, tag), h("span", { class: "edit-sr-only" }, " (автоматический тег)")));
+  function seed(): void { add(initial.filter((tag) => !tag.isAuto).map((tag) => tag.name)); }
   return {
-    input, tags, flush, recommend,
+    input, tags, flush, recommend, seed,
     element: h("section", { class: "upload-tags" },
       h("label", { class: "upload-field-title", for: "upload-tag" }, "Теги", h("small", {}, "Необязательно")),
       h("div", { class: "upload-tag-box" }, list, h("div", { class: "upload-tag-entry" }, input, addButton)),

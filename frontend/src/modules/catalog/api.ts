@@ -209,10 +209,9 @@ export function getModel(teamId: number, modelId: number): Promise<ModelCard> {
 export function updateModel(
   teamId: number,
   modelId: number,
-  description: string,
-  tags: string[],
-): Promise<void> {
-  return request("PATCH", `/teams/${teamId}/models/${modelId}`, { description, tags });
+  changes: { name: string; description: string; tags: string[]; collectionIds?: number[] },
+): Promise<Pick<ModelCard, "name" | "description" | "tags" | "collections">> {
+  return request("PATCH", `/teams/${teamId}/models/${modelId}`, changes);
 }
 
 export function deleteModel(teamId: number, modelId: number): Promise<void> {

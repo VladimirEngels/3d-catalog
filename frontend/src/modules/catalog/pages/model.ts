@@ -91,7 +91,22 @@ function buildInfoPanel(teamId: number, card: ModelCard, activeResult?: ModelFil
 
   if (card.canEdit) {
     const editButton = h("button", { class: "btn", type: "button" }, "Изменить");
-    editButton.addEventListener("click", () => openEditDialog(teamId, card));
+    editButton.dataset.editModel = "";
+    editButton.addEventListener("click", () => openEditDialog(teamId, card, (metadata) => {
+      Object.assign(card, metadata);
+      document.title = `${card.name} — 3D-Каталог`;
+      const breadcrumb = main.querySelector(".crumbs")?.lastChild;
+      if (breadcrumb?.nodeType === Node.TEXT_NODE) breadcrumb.textContent = ` / ${card.name}`;
+      const download = panel.querySelector(".model-download")!;
+      const updated = buildInfoPanel(teamId, card, activeResult);
+      updated.querySelector(".model-download")!.replaceWith(download);
+      panel.replaceWith(updated);
+      updated.querySelector<HTMLElement>("[data-edit-model]")?.focus({ preventScroll: true });
+      const notice = h("div", { class: "edit-model-notice", role: "status" });
+      document.body.append(notice);
+      requestAnimationFrame(() => { notice.textContent = "Изменения сохранены"; });
+      setTimeout(() => notice.remove(), 3200);
+    }));
     actions.append(editButton);
   }
 

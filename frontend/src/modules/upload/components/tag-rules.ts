@@ -16,7 +16,8 @@ function words(value: string): string[] {
 }
 
 export function recommendTags(
-  analysis: UploadAnalysis | undefined, name: string, fileName: string, workspace: string[], existing: Iterable<string>,
+  analysis: Pick<UploadAnalysis, "hasSkeleton" | "hasAnimations" | "textures"> | undefined,
+  name: string, fileName: string, workspace: string[], existing: Iterable<string>,
 ): string[] {
   const terms = new Set(words(name + " " + fileName.replace(/\.[^.]+$/, "")));
   const technical: string[] = [];

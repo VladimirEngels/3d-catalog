@@ -1,5 +1,6 @@
 import { db } from "../../db";
 import type { PoolClient } from "pg";
+import { AppError } from "../../errors";
 
 export interface ModelRow {
   id: number;
@@ -75,8 +76,8 @@ export async function listVersions(modelId: number): Promise<VersionRow[]> {
   return result.rows;
 }
 
-export async function listTags(modelId: number): Promise<{ name: string; is_auto: boolean }[]> {
-  const result = await db.query<{ name: string; is_auto: boolean }>(
+export async function listTags(modelId: number, client: PoolClient | typeof db = db): Promise<{ name: string; is_auto: boolean }[]> {
+  const result = await client.query<{ name: string; is_auto: boolean }>(
     `SELECT t.name, mt.is_auto
      FROM model_tags mt
      JOIN tags t ON t.id = mt.tag_id
@@ -91,8 +92,9 @@ export async function listModelCollections(
   modelId: number,
   teamId: number,
   userId: number,
+  client: PoolClient | typeof db = db,
 ): Promise<{ id: number; name: string; visibility: "shared" | "private" }[]> {
-  const result = await db.query<{ id: number; name: string; visibility: "shared" | "private" }>(
+  const result = await client.query<{ id: number; name: string; visibility: "shared" | "private" }>(
     `SELECT c.id, c.name, c.visibility
      FROM collection_models cm
      JOIN collections c ON c.id = cm.collection_id
@@ -164,35 +166,53 @@ export async function findVersion(
   return result.rows[0];
 }
 
-export async function updateDescription(
+export async function updateMetadata(
+  client: PoolClient,
   modelId: number,
+  name: string | null,
   description: string | null,
 ): Promise<void> {
-  await db.query("UPDATE models SET description = $1, updated_at = now() WHERE id = $2", [
-    description,
-    modelId,
-  ]);
+  await client.query("UPDATE models SET name = COALESCE($1, name), description = $2, updated_at = now() WHERE id = $3",
+    [name, description, modelId]);
 }
 
 export async function replaceManualTags(
+  client: PoolClient,
   teamId: number,
   modelId: number,
   tags: string[],
 ): Promise<void> {
-  await db.query("DELETE FROM model_tags WHERE model_id = $1 AND is_auto = false", [modelId]);
+  await client.query("DELETE FROM model_tags WHERE model_id = $1 AND is_auto = false", [modelId]);
   for (const name of tags) {
-    const tag = await db.query<{ id: number }>(
+    const tag = await client.query<{ id: number }>(
       `INSERT INTO tags (team_id, name) VALUES ($1, $2)
        ON CONFLICT (team_id, name) DO UPDATE SET name = EXCLUDED.name
        RETURNING id`,
       [teamId, name],
     );
-    await db.query(
+    await client.query(
       `INSERT INTO model_tags (model_id, tag_id, is_auto) VALUES ($1, $2, false)
-       ON CONFLICT (model_id, tag_id) DO UPDATE SET is_auto = false`,
+       ON CONFLICT (model_id, tag_id) DO NOTHING`,
       [modelId, tag.rows[0].id],
     );
   }
+}
+
+export async function replaceModelCollections(
+  client: PoolClient, teamId: number, modelId: number, userId: number, ids: number[],
+): Promise<void> {
+  const visible = await client.query<{ id: number }>(
+    `SELECT c.id FROM collections c WHERE c.team_id = $1 AND (c.visibility = 'shared' OR c.creator_id = $2)
+     AND (c.id = ANY($3) OR EXISTS (SELECT 1 FROM collection_models cm WHERE cm.collection_id = c.id AND cm.model_id = $4))
+     ORDER BY c.id FOR UPDATE`,
+    [teamId, userId, ids, modelId],
+  );
+  const allowed = visible.rows.map(({ id }) => id);
+  if (ids.some((id) => !allowed.includes(id))) throw new AppError(404, "Коллекция не найдена");
+  await client.query("DELETE FROM collection_models WHERE model_id = $1 AND collection_id = ANY($2) AND NOT (collection_id = ANY($3))",
+    [modelId, allowed, ids]);
+  await client.query(`INSERT INTO collection_models (model_id, collection_id) SELECT $1, unnest($2::int[])
+    ON CONFLICT (collection_id, model_id) DO NOTHING`, [modelId, ids]);
 }
 
 export async function listModelStoragePaths(
@@ -222,8 +242,9 @@ export async function logModelAction(
   teamId: number,
   action: "update" | "delete" | "download",
   details: string,
+  client: PoolClient | typeof db = db,
 ): Promise<void> {
-  await db.query(
+  await client.query(
     "INSERT INTO action_log (user_id, team_id, action, details) VALUES ($1, $2, $3, $4)",
     [userId, teamId, action, details],
   );

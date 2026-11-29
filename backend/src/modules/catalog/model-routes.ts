@@ -141,25 +141,43 @@ modelRouter.patch(
   async (req, res) => {
     const model = await requireModel(res, req.params.modelId);
     if (!canEdit(res, model)) {
-      throw new AppError(403, "Изменять описание и теги может автор модели или владелец команды");
+      throw new AppError(403, "Изменять модель может её автор или владелец команды");
     }
 
+    const body = req.body;
+    const name = body?.name === undefined ? null : readText(body.name).trim();
+    if (name !== null && (!name || name.length > 200)) {
+      throw new AppError(400, "Укажите название модели длиной до 200 символов");
+    }
     const description = readText(req.body?.description).trim();
     if (description.length > MAX_DESCRIPTION_LENGTH) {
       throw new AppError(400, `Описание должно быть не длиннее ${MAX_DESCRIPTION_LENGTH} символов`);
     }
     const tags = readTags(req.body?.tags);
+    const selected: unknown = body?.collectionIds;
+    if (selected !== undefined && !Array.isArray(selected)) throw new AppError(400, "Неверный список коллекций");
+    const ids = selected === undefined ? undefined : [...new Set(selected.map(readId))];
+    const teamId = res.locals.team.id;
+    const userId = res.locals.user.id;
+    const metadata = await transaction(async (client) => {
+      const exists = await client.query("SELECT 1 FROM models WHERE id = $1 AND team_id = $2 FOR NO KEY UPDATE", [model.id, teamId]);
+      if (!exists.rowCount) throw new AppError(404, "Модель не найдена");
+      if (ids) await repository.replaceModelCollections(client, teamId, model.id, userId, ids);
+      await repository.updateMetadata(client, model.id, name, description || null);
+      await repository.replaceManualTags(client, teamId, model.id, tags);
+      await repository.logModelAction(userId, teamId, "update", `Изменена модель «${name ?? model.name}»`, client);
+      if (name === null && ids === undefined) return null;
+      const saved = await client.query<{ name: string }>("SELECT name FROM models WHERE id = $1", [model.id]);
+      return {
+        name: saved.rows[0].name, description: description || null,
+        tags: (await repository.listTags(model.id, client)).map((tag) => ({ name: tag.name, isAuto: tag.is_auto })),
+        collections: await repository.listModelCollections(model.id, teamId, userId, client),
+      };
+    });
 
-    await repository.updateDescription(model.id, description || null);
-    await repository.replaceManualTags(res.locals.team.id, model.id, tags);
-    await repository.logModelAction(
-      res.locals.user.id,
-      res.locals.team.id,
-      "update",
-      `Изменены описание и теги модели «${model.name}»`,
-    );
     log("INFO", `Модель изменена: ${model.id}`);
-    res.status(204).end();
+    if (metadata) res.json(metadata);
+    else res.status(204).end();
   },
 );
 
