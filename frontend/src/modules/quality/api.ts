@@ -8,6 +8,7 @@ export interface QualityReport {
   finishedAt: string | null;
   similarity: number | null;
   method: "demo" | "structure" | "visual";
+  canExplainVisual?: boolean;
   visual?:
     | {
         status: "done";
@@ -48,6 +49,12 @@ export interface GeometrySummary {
 
 export function getQualityReports(teamId: number, modelId: number): Promise<QualityReport[]> {
   return request("GET", `/teams/${teamId}/models/${modelId}/quality`);
+}
+
+export function explainVisualReport(teamId: number, modelId: number, jobId: number) {
+  return request<{ text: string }>(
+    "POST", `/teams/${teamId}/models/${modelId}/quality/${jobId}/explanation`,
+  );
 }
 
 export function getSourceReport(teamId: number, modelId: number, version: number) {

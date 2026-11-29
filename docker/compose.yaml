@@ -13,6 +13,7 @@ services:
       PORT: 3000
       DATABASE_URL: postgresql://catalog:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/catalog_3d
       UPSCALE_MODEL_PATH: /opt/ai/general-x4v3.onnx
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - storage:/app/backend/storage
       - logs:/app/backend/logs

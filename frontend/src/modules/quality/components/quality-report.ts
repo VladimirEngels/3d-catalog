@@ -1,7 +1,7 @@
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { formatMoment } from "@shared/ui/format";
-import { getQualityReports, getSourceReport, type QualityReport, type GeometrySummary } from "../api";
+import { explainVisualReport, getQualityReports, getSourceReport, type QualityReport, type GeometrySummary } from "../api";
 import "../quality.css";
 
 const GOOD_SCORE = 80;
@@ -190,7 +190,32 @@ function buildVisual(report: QualityReport, teamId: number, modelId: number): HT
     h("div", { class: "visual-pair" }, picture("Исходная модель", beforeImage), picture("Результат", afterImage)),
   );
   showView(0);
+  if (report.canExplainVisual) panel.append(buildVisualExplanation(teamId, modelId, report.jobId));
   return panel;
+}
+
+function buildVisualExplanation(teamId: number, modelId: number, jobId: number): HTMLElement {
+  const button = h("button", { class: "btn", type: "button" }, "Объяснить визуальные отличия") as HTMLButtonElement;
+  const output = h("div", { "aria-live": "polite" });
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    output.replaceChildren(h("p", { class: "muted" }, "ИИ сравнивает снимки…"));
+    try {
+      const { text } = await explainVisualReport(teamId, modelId, jobId);
+      output.replaceChildren(
+        h("h4", {}, "Комментарий ИИ"),
+        ...text.split(/\r?\n/).filter((line) => line.trim()).map((line) => h("p", {}, line)),
+      );
+    } catch (error) {
+      output.replaceChildren(h("p", { class: "err-text" }, errorText(error)));
+      button.disabled = false;
+    }
+  });
+  return h("div", {},
+    h("p", { class: "muted" }, "При первом запросе снимки модели отправляются в OpenAI для анализа."),
+    button,
+    output,
+  );
 }
 
 function buildMetrics(

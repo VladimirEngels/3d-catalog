@@ -6,10 +6,21 @@ import { requireTeamRole } from "../../middleware/team-access";
 import { readId } from "../../validation";
 import { readStructuralReport } from "./report";
 import { getSourceReport } from "./source-report";
+import { explainVisualReport } from "./visual-explanation";
 import { posix } from "node:path";
 import { absolutePath } from "../../storage";
 
 export const qualityRouter = Router();
+
+async function findResultPath(teamId: number, modelId: number, jobId: number): Promise<string | undefined> {
+  const { rows } = await db.query<{ storage_path: string }>(
+    `SELECT f.storage_path FROM files f JOIN conversion_jobs j ON j.id=f.job_id
+     JOIN model_versions v ON v.id=j.version_id JOIN models m ON m.id=v.model_id
+     WHERE j.id=$1 AND m.id=$2 AND m.team_id=$3 AND j.status='done' ORDER BY f.id LIMIT 1`,
+    [jobId, modelId, teamId],
+  );
+  return rows[0]?.storage_path;
+}
 
 qualityRouter.get(
   "/teams/:teamId/models/:modelId/quality/source/:versionNumber",
@@ -41,6 +52,7 @@ qualityRouter.get(
   async (req, res) => {
     const modelId = readId(req.params.modelId);
     const teamId = res.locals.team.id;
+    const canExplainVisual = res.locals.team.role === "owner" && Boolean(process.env.OPENAI_API_KEY?.trim());
 
     const model = await db.query("SELECT 1 FROM models WHERE id = $1 AND team_id = $2", [
       modelId,
@@ -96,6 +108,7 @@ qualityRouter.get(
               finishedAt: row.finished_at,
               similarity: report.visual?.status === "done" ? report.visual.score : null,
               method: report.visual?.status === "done" ? "visual" : "structure",
+              canExplainVisual: report.visual?.status === "done" && canExplainVisual,
               ...report,
             }
           : null;
@@ -126,6 +139,22 @@ qualityRouter.get(
   },
 );
 
+qualityRouter.post(
+  "/teams/:teamId/models/:modelId/quality/:jobId/explanation",
+  requireAuth,
+  requireTeamRole("owner"),
+  async (req, res) => {
+    const path = await findResultPath(
+      res.locals.team.id, readId(req.params.modelId), readId(req.params.jobId),
+    );
+    if (!path) throw new AppError(404, "Результат конвертации не найден");
+    const report = await readStructuralReport(path);
+    if (report?.visual?.status !== "done") throw new AppError(422, "Визуальное сравнение недоступно");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ text: await explainVisualReport(path, report.visual) });
+  },
+);
+
 qualityRouter.get(
   [
     "/teams/:teamId/models/:modelId/quality/:jobId/images/:side/:view",
@@ -144,14 +173,8 @@ qualityRouter.get(
       !(texture ? /^\d{1,3}$/ : /^[0-5]$/).test(view)
     )
       throw new AppError(404, "Изображение не найдено");
-    const file = await db.query<{ storage_path: string }>(
-      `SELECT f.storage_path FROM files f JOIN conversion_jobs j ON j.id=f.job_id
-       JOIN model_versions v ON v.id=j.version_id JOIN models m ON m.id=v.model_id
-       WHERE j.id=$1 AND m.id=$2 AND m.team_id=$3 AND j.status='done' ORDER BY f.id LIMIT 1`,
-      [jobId, modelId, res.locals.team.id],
-    );
-    if (!file.rows[0]) throw new AppError(404, "Изображение не найдено");
-    const path = file.rows[0].storage_path;
+    const path = await findResultPath(res.locals.team.id, modelId, jobId);
+    if (!path) throw new AppError(404, "Изображение не найдено");
     const report = await readStructuralReport(path);
     if (
       texture
