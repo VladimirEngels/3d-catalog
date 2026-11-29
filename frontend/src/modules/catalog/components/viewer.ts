@@ -1,10 +1,11 @@
 import { h } from "@shared/ui/dom";
-import type { BufferGeometry, LineBasicMaterial, LineSegments, Material, Mesh, Object3D, Points, PointsMaterial } from "three";
+import type { BufferGeometry, LineBasicMaterial, LineSegments, Material, Mesh, Object3D, Points, PointsMaterial, Texture, Vector3 } from "three";
 import type { ModelView } from "../api";
 
 type ViewMode = "normal" | "wireframe" | "plain";
+export type HighlightPoints = { boundary: number[]; zeroArea: number[] };
 
-export async function showViewer(container: HTMLElement, view: ModelView) {
+export async function showViewer(container: HTMLElement, toolbar: HTMLElement, view: ModelView, mode: ViewMode = "normal") {
   const message = h("div", { class: "viewer-message" }, "Загрузка модели…");
   container.append(message);
 
@@ -26,7 +27,7 @@ export async function showViewer(container: HTMLElement, view: ModelView) {
     message.textContent =
       "Не удалось показать модель. Файл можно скачать и открыть в другой программе.";
     renderer.dispose();
-    return { close: () => message.remove(), highlight: null };
+    return { close: () => message.remove(), diagnostics: null, mode };
   }
   scene.add(model);
   frameCamera(camera, model);
@@ -39,7 +40,8 @@ export async function showViewer(container: HTMLElement, view: ModelView) {
   controls.target.copy(box.getCenter(new THREE.Vector3()));
   controls.saveState();
 
-  renderer.domElement.addEventListener("dblclick", () => controls.reset());
+  const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    document.documentElement.dataset.motion === "off";
 
   const originals = new Map<Object3D, Material | Material[]>();
   model.traverse((object) => {
@@ -67,33 +69,71 @@ export async function showViewer(container: HTMLElement, view: ModelView) {
     ["wireframe", "Каркас"],
     ["plain", "Без текстур"],
   ];
-  const toolbar = h("div", { class: "viewer-tools" });
-  let overlay: LineSegments<BufferGeometry, LineBasicMaterial> | Points<BufferGeometry, PointsMaterial> | undefined;
-  const clear = h("button", { type: "button" }, "Убрать подсветку");
-  clear.hidden = true;
-  function clearHighlight(): void {
-    if (!overlay) return;
-    scene.remove(overlay);
-    overlay.geometry.dispose();
-    overlay.material.dispose();
-    overlay = undefined;
-    clear.hidden = true;
-    delete container.dataset.highlight;
+  const overlay = new THREE.Group();
+  overlay.visible = false;
+  scene.add(overlay);
+  const overlays: (LineSegments<BufferGeometry, LineBasicMaterial> | Points<BufferGeometry, PointsMaterial>)[] = [];
+  let opacity = 0;
+  let fade: { start: number; from: number; to: number } | undefined;
+  type CameraView = { position: Vector3; target: Vector3 };
+  let previousView: CameraView | undefined;
+  let flight: { start: number; from: CameraView; to: CameraView } | undefined;
+  const readView = (): CameraView => ({ position: camera.position.clone(), target: controls.target.clone() });
+  const cancelFlight = () => { flight = undefined; };
+  controls.addEventListener("start", cancelFlight);
+  renderer.domElement.addEventListener("dblclick", () => {
+    cancelFlight();
+    controls.reset();
+  });
+  function moveCamera(to: CameraView): void {
+    if (reduceMotion()) {
+      camera.position.copy(to.position);
+      controls.target.copy(to.target);
+      controls.update();
+    } else {
+      flight = { start: performance.now(), from: readView(), to };
+    }
   }
-  function highlight(points: number[], kind: "boundary" | "zeroArea"): void {
-    clearHighlight();
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-    const color = kind === "boundary" ? 0xffaa33 : 0xff547b;
-    overlay = kind === "boundary"
-      ? new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, depthTest: false }))
-      : new THREE.Points(geometry, new THREE.PointsMaterial({
-          color, size: 9, sizeAttenuation: false, depthTest: false,
-        }));
-    overlay.renderOrder = 1;
-    scene.add(overlay);
-    const bounds = new THREE.Box3().setFromObject(overlay);
-    const size = bounds.getBoundingSphere(new THREE.Sphere());
+  function applyOpacity(value: number): void {
+    opacity = value;
+    overlay.visible = value > 0;
+    for (const object of overlays) object.material.opacity = value;
+  }
+  function setHighlight(points: HighlightPoints | null): void {
+    if (points && overlays.length === 0) {
+      for (const kind of ["boundary", "zeroArea"] as const) {
+        if (!points[kind].length) continue;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(points[kind], 3));
+        const material = { depthTest: false, depthWrite: false, transparent: true, opacity };
+        const object = kind === "boundary"
+          ? new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ ...material, color: 0xffaa33 }))
+          : new THREE.Points(geometry, new THREE.PointsMaterial({
+            ...material, color: 0xff547b, size: 9, sizeAttenuation: false,
+          }));
+        object.renderOrder = 1;
+        overlays.push(object);
+        overlay.add(object);
+      }
+    }
+    const target = points ? 1 : 0;
+    fade = reduceMotion() ? undefined : { start: performance.now(), from: opacity, to: target };
+    if (!fade) applyOpacity(target);
+    if (points) container.dataset.highlight = (["boundary", "zeroArea"] as const).filter((kind) => points[kind].length).join(" ");
+    else {
+      delete container.dataset.highlight;
+      if (previousView) focusHighlight();
+    }
+  }
+  function focusHighlight(): boolean {
+    if (previousView) {
+      moveCamera(previousView);
+      previousView = undefined;
+      return false;
+    }
+    const size = new THREE.Box3().setFromObject(overlay).getBoundingSphere(new THREE.Sphere());
+    if (size.radius < 0) return false;
+    previousView = readView();
     const direction = camera.position.clone().sub(controls.target).normalize();
     const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
     const distance = Math.max(
@@ -101,33 +141,30 @@ export async function showViewer(container: HTMLElement, view: ModelView) {
       box.getSize(new THREE.Vector3()).length() * 0.08,
       camera.near * 2,
     );
-    controls.target.copy(size.center);
-    camera.position.copy(size.center).addScaledVector(direction, distance);
-    controls.update();
-    clear.hidden = false;
-    container.dataset.highlight = kind;
+    moveCamera({ target: size.center, position: size.center.clone().addScaledVector(direction, distance) });
+    return true;
   }
-  clear.addEventListener("click", clearHighlight);
-  const buttons: HTMLElement[] = [];
-  for (const [mode, label] of modes) {
-    const button = h("button", { type: "button" }, label);
+  const buttons = modes.map(([value, label]) => {
+    const button = h("button", { type: "button", "aria-pressed": String(value === mode) }, label);
+    button.classList.toggle("on", value === mode);
     button.addEventListener("click", () => {
+      mode = value;
       setMode(mode);
       for (const other of buttons) {
         other.classList.toggle("on", other === button);
+        other.setAttribute("aria-pressed", String(other === button));
       }
     });
-    buttons.push(button);
-    toolbar.append(button);
-  }
-  buttons[0].classList.add("on");
-  toolbar.append(clear);
+    return button;
+  });
+  setMode(mode);
+  toolbar.replaceChildren(...buttons);
   const hint = h(
     "div",
     { class: "viewer-hint" },
     "Вращать — левая кнопка мыши · Приблизить — колёсико · Сбросить вид — двойной щелчок",
   );
-  container.append(toolbar, hint);
+  container.append(hint);
 
   function resize(): void {
     const width = container.clientWidth;
@@ -140,20 +177,51 @@ export async function showViewer(container: HTMLElement, view: ModelView) {
   resizeObserver.observe(container);
   resize();
 
-  renderer.setAnimationLoop(() => {
+  renderer.setAnimationLoop((now) => {
+    if (fade) {
+      const progress = Math.min(1, Math.max(0, (now - fade.start) / 220));
+      applyOpacity(THREE.MathUtils.lerp(fade.from, fade.to, progress));
+      if (progress === 1) fade = undefined;
+    }
+    if (flight) {
+      const progress = Math.min(1, Math.max(0, (now - flight.start) / 450));
+      const eased = THREE.MathUtils.smoothstep(progress, 0, 1);
+      camera.position.lerpVectors(flight.from.position, flight.to.position, eased);
+      controls.target.lerpVectors(flight.from.target, flight.to.target, eased);
+      if (progress === 1) flight = undefined;
+    }
     controls.update();
     renderer.render(scene, camera);
   });
 
   function close(): void {
-    clearHighlight();
+    for (const object of overlays) {
+      object.geometry.dispose();
+      object.material.dispose();
+    }
     renderer.setAnimationLoop(null);
     resizeObserver.disconnect();
     controls.dispose();
     renderer.dispose();
     renderer.domElement.remove();
-    toolbar.remove();
+    plainMaterial.dispose();
+    wireMaterial.dispose();
+    const geometries = new Set<BufferGeometry>();
+    const materials = new Set<Material>();
+    const textures = new Set<Texture>();
+    for (const [object, original] of originals) {
+      geometries.add((object as Mesh).geometry);
+      for (const material of Array.isArray(original) ? original : [original]) {
+        materials.add(material);
+        for (const value of Object.values(material)) {
+          if (value instanceof THREE.Texture) textures.add(value);
+        }
+      }
+    }
+    for (const texture of textures) texture.dispose();
+    for (const material of materials) material.dispose();
+    for (const geometry of geometries) geometry.dispose();
     hint.remove();
   }
-  return { close, highlight };
+  return { close, diagnostics: { setHighlight, focusHighlight }, get mode() { return mode; } };
 }

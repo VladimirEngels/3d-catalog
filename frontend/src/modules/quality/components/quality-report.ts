@@ -1,7 +1,7 @@
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { formatMoment } from "@shared/ui/format";
-import { explainVisualReport, getQualityReports, getSourceReport, type QualityReport, type GeometrySummary } from "../api";
+import { explainVisualReport, getQualityReports, type QualityReport, type GeometrySummary } from "../api";
 import { buildVisualComparison } from "./visual-comparison";
 import "../quality.css";
 
@@ -15,7 +15,7 @@ function showDefects(list: HTMLElement, messages: string[], sourceWarnings: stri
   if (messages.length === 0) {
     list.append(buildIssue("ok", "✓", "Проверенные показатели не выявили расхождений"));
   } else if (visible.length !== messages.length) {
-    list.append(h("li", {}, "Повторяющиеся предупреждения показаны в проверке исходной модели."));
+    list.append(h("li", {}, "Повторяющиеся предупреждения показаны в диагностике 3D-просмотрщика."));
   }
 }
 
@@ -195,68 +195,17 @@ export function showQualityReport(
   teamId: number,
   modelId: number,
   jobId: number | null,
-  currentVersionNumber: number,
+  sourceVersionNumber: number,
   resultNumber?: number,
-  sourceVersionNumber = currentVersionNumber,
-  highlight?: (points: number[], kind: "boundary" | "zeroArea") => Promise<void>,
-): void {
-  const sourceStatus = h("div", { "aria-live": "polite" });
-  const conversion = h("div", {});
-  container.replaceChildren(
-    h("section", { class: "panel source-report" },
-      h("h3", {}, `Проверка исходной модели · v${sourceVersionNumber}`),
-      sourceStatus,
-    ),
-    conversion,
-  );
-  const conversionReport = showConversionReport(
-    conversion, teamId, modelId, jobId, resultNumber,
-  );
-  async function loadSource(): Promise<void> {
-    sourceStatus.replaceChildren(h("p", { class: "muted" }, "Проверяем исходный файл…"));
-    try {
-      const result = await getSourceReport(teamId, modelId, sourceVersionNumber);
-      if ("message" in result) {
-        sourceStatus.replaceChildren(h("p", { class: "muted" }, result.message));
-      } else {
-        const issues = result.warnings.length
-          ? result.warnings.map((message) => {
-              const item = buildIssue("warn", "!", message);
-              const kind = message.startsWith("Открытые рёбра:") ? "boundary"
-                : message.startsWith("Треугольники нулевой площади:") ? "zeroArea" : null;
-              const points = kind && result.highlights?.[kind];
-              if (highlight && kind && points && points.length) {
-                const button = h("button", { class: "btn small", type: "button" }, "Показать в 3D") as HTMLButtonElement;
-                const status = h("span", { class: "muted", "aria-live": "polite" });
-                button.addEventListener("click", async () => {
-                  button.disabled = true;
-                  status.textContent = "";
-                  try {
-                    await highlight(points, kind);
-                  } catch (error) {
-                    status.textContent = errorText(error);
-                  } finally {
-                    button.disabled = false;
-                  }
-                });
-                item.lastElementChild?.append(button, status);
-              }
-              return item;
-            })
-          : [buildIssue("ok", "✓", "По выполненным проверкам проблем не найдено")];
-        sourceStatus.replaceChildren(h("ul", { class: "issues" }, ...issues));
-        const converted = await conversionReport;
-        if (converted?.report.sourceVersionNumber === sourceVersionNumber) {
-          showDefects(converted.defects, converted.report.defects, result.warnings);
-        }
+): (warnings: string[]) => void {
+  const conversion = showConversionReport(container, teamId, modelId, jobId, resultNumber);
+  return (warnings) => {
+    void conversion.then((result) => {
+      if (result?.report.sourceVersionNumber === sourceVersionNumber) {
+        showDefects(result.defects, result.report.defects, warnings);
       }
-    } catch (error) {
-      const retry = h("button", { class: "btn small", type: "button" }, "Повторить");
-      retry.addEventListener("click", loadSource);
-      sourceStatus.replaceChildren(h("p", { class: "muted" }, errorText(error)), retry);
-    }
-  }
-  void loadSource();
+    });
+  };
 }
 
 async function showConversionReport(

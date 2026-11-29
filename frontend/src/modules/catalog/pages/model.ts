@@ -21,6 +21,7 @@ import { openAddToCollectionDialog } from "../components/collection-dialogs";
 import { openEditDialog } from "../components/edit-model";
 import { createAndSavePreview } from "../components/preview";
 import { showViewer } from "../components/viewer";
+import { buildViewerDiagnostics } from "../components/viewer-diagnostics";
 import "../catalog.css";
 
 const main = await mountLayout("catalog");
@@ -380,24 +381,12 @@ function buildTabs(
   card: ModelCard,
   converted: ModelFile[],
   activeResult: ModelFile | undefined,
-  highlight: (points: number[], kind: "boundary" | "zeroArea") => Promise<void>,
+  qualityPanel: HTMLElement,
 ): HTMLElement[] {
   const panels = new Map<string, HTMLElement>();
 
-  const qualityPanel = h("div", {});
   const texturesPanel = h("div", {});
   const resultNumber = activeResult ? converted.length - converted.indexOf(activeResult) : undefined;
-  const reportJobId = requestedJobId > 0 ? requestedJobId : activeResult?.jobId ?? null;
-  showQualityReport(
-    qualityPanel,
-    teamId,
-    card.id,
-    reportJobId,
-    card.current.versionNumber,
-    resultNumber,
-    activeResult?.sourceVersionNumber,
-    highlight,
-  );
   showTextureCompare(texturesPanel, teamId, card.id, card.textures);
 
   panels.set("quality", qualityPanel);
@@ -455,12 +444,13 @@ async function showCard(teamId: number): Promise<void> {
   );
 
   const viewerBox = h("div", { class: "viewer" });
-  const viewerReady = setupViewer();
-  async function highlight(points: number[], kind: "boundary" | "zeroArea"): Promise<void> {
-    const showHighlight = await viewerReady;
-    await showHighlight(points, kind);
-    viewerBox.scrollIntoView({ block: "center" });
-  }
+  const qualityPanel = h("div");
+  const sourceVersion = card.versions.find((version) => version.number === activeResult?.sourceVersionNumber);
+  const versionId = sourceVersion?.id ?? card.current.versionId;
+  const versionNumber = sourceVersion?.number ?? card.current.versionNumber;
+  const resultNumber = activeResult ? converted.length - converted.indexOf(activeResult) : undefined;
+  const reportJobId = requestedJobId > 0 ? requestedJobId : activeResult?.jobId ?? null;
+  const applySourceWarnings = showQualityReport(qualityPanel, teamId, card.id, reportJobId, versionNumber, resultNumber);
 
   main.append(
     h(
@@ -479,14 +469,10 @@ async function showCard(teamId: number): Promise<void> {
         ]
       : []),
     h("div", { class: "model-top" }, viewerBox, buildInfoPanel(teamId, card, activeResult)),
-    ...buildTabs(teamId, card, converted, activeResult, highlight),
+    ...buildTabs(teamId, card, converted, activeResult, qualityPanel),
   );
 
   async function setupViewer() {
-    const sourceVersion = card.versions.find(
-      (version) => version.number === activeResult?.sourceVersionNumber,
-    );
-    const versionId = sourceVersion?.id ?? card.current.versionId;
     const resultView = activeResult
       ? {
           format: activeResult.format,
@@ -496,9 +482,27 @@ async function showCard(teamId: number): Promise<void> {
         }
       : undefined;
     let source = !resultView;
-    let viewer = await showViewer(
-      viewerBox, resultView ?? await getModelView(teamId, card.id, versionId),
+    const modes = h("div", { class: "viewer-tools", role: "group", "aria-label": "Режим отображения" });
+    const actions = h("div", { class: "viewer-actions" });
+    const diagnostics = buildViewerDiagnostics(teamId, card.id, versionNumber, applySourceWarnings,
+      async (points) => {
+        await initialViewer;
+        const switched = !source;
+        await switchFile(true);
+        if (!viewer.diagnostics) throw new Error("Исходную модель не удалось открыть в 3D");
+        viewer.diagnostics.setHighlight(points);
+        return switched;
+      },
+      () => viewer.diagnostics?.setHighlight(null),
+      () => viewer.diagnostics?.focusHighlight() ?? false,
     );
+    actions.append(diagnostics.trigger);
+    viewerBox.append(h("div", { class: "viewer-chrome" },
+      h("div", { class: "viewer-toolbar" }, modes, actions), diagnostics.panel));
+    const initialViewer = resultView
+      ? showViewer(viewerBox, modes, resultView)
+      : getModelView(teamId, card.id, versionId).then((view) => showViewer(viewerBox, modes, view));
+    let viewer = await initialViewer;
     let select: HTMLSelectElement | undefined;
     let switching = false;
     async function switchFile(useSource: boolean): Promise<void> {
@@ -508,8 +512,14 @@ async function showCard(teamId: number): Promise<void> {
       if (select) select.disabled = true;
       try {
         const view = useSource || !resultView ? await getModelView(teamId, card.id, versionId) : resultView;
+        const replacement = await showViewer(viewerBox, modes, view, viewer.mode);
+        if (!replacement.diagnostics) {
+          replacement.close();
+          throw new Error("Не удалось открыть выбранную модель в 3D");
+        }
+        if (!useSource) diagnostics.reset();
         viewer.close();
-        viewer = await showViewer(viewerBox, view);
+        viewer = replacement;
         source = useSource;
         const download = main.querySelector<HTMLAnchorElement>(".model-download")!;
         download.href = source || !activeResult
@@ -538,19 +548,19 @@ async function showCard(teamId: number): Promise<void> {
       ) as HTMLSelectElement;
       select.value = String(activeResult.id);
       select.addEventListener("change", (event) => {
-        void switchFile((event.currentTarget as HTMLSelectElement).value === "")
+        const useSource = (event.currentTarget as HTMLSelectElement).value === "";
+        if (switching || diagnostics.pending) {
+          select!.value = source ? "" : String(activeResult.id);
+          return;
+        }
+        void switchFile(useSource)
           .catch((error) => showMessage("Не удалось переключить файл", errorText(error)));
       });
-      viewerBox.append(select);
+      actions.append(select);
     }
-    return async (points: number[], kind: "boundary" | "zeroArea") => {
-      await switchFile(true);
-      if (!viewer.highlight) throw new Error("Исходную модель не удалось открыть в 3D");
-      viewer.highlight(points, kind);
-    };
   }
 
-  await viewerReady;
+  await setupViewer();
   if (!card.current.hasPreview && card.canEdit) {
     createAndSavePreview(teamId, card.id);
   }

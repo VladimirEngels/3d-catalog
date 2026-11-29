@@ -241,13 +241,9 @@
   fill: #c8c8c8;
 }
 .viewer-tools {
-  position: absolute;
-  top: 12px;
-  left: 12px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  max-width: calc(100% - 190px);
 }
 .viewer-tools button,
 .viewer-hint {
@@ -272,11 +268,6 @@
   border: 0;
   background: none;
   color: #9a9a9a;
-}
-.viewer-files {
-  position: absolute;
-  top: 12px;
-  right: 12px;
 }
 
 .author {
@@ -551,7 +542,6 @@ button.select-box {
 }
 
 .viewer-files {
-  z-index: 1;
   height: 28px;
   font-size: 12px;
   max-width: 200px;
@@ -650,13 +640,6 @@ button.select-box {
   }
   .viewer {
     min-height: 340px;
-  }
-  .viewer-tools {
-    max-width: calc(100% - 24px);
-  }
-  .viewer-files {
-    top: auto;
-    bottom: 60px;
   }
   .viewer-hint {
     max-width: calc(100% - 24px);
