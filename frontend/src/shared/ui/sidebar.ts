@@ -1,3 +1,4 @@
+import { supportButton } from "./support";
 import { can, roleName, switchTeam, type Action, type Session } from "@shared/session";
 import { h } from "./dom";
 import { accountName, initials, userAvatar } from "./avatar";
@@ -25,6 +26,7 @@ const adminNav: NavItem[] = [
   { id: "admin", label: "Статистика", icon: "chart" },
   { id: "admin-users", label: "Пользователи", icon: "users" },
   { id: "admin-teams", label: "Команды", icon: "team" },
+  { id: "admin-audit", label: "Журнал системы", icon: "log" },
 ];
 
 const COLLAPSED_KEY = "sidebarCollapsed";
@@ -86,11 +88,12 @@ function buildProfile(session: Session): HTMLElement {
     }
   });
   const profile = h("a", { href: "/pages/profile.html" }, glyph("users"),
-    h("span", {}, "Мой аккаунт", session.invitationCount > 0
+    h("span", {}, "Мой аккаунт", !session.user.isAdmin && session.invitationCount > 0
       ? h("small", {}, `Приглашения: ${session.invitationCount}`) : null));
   const menu = h("div", { class: "sidebar-popover sidebar-profile-menu", id: "sidebar-profile", popover: "auto", "aria-label": "Действия аккаунта" },
     profile,
     h("a", { href: "/pages/settings.html" }, glyph("settings"), "Настройки"),
+    session.user.isAdmin ? null : supportButton("sidebar-support", true),
     h("a", { href: "/pages/login.html?logout", class: "sidebar-sign-out" }, glyph("logout"), "Выйти"));
   return h("div", { class: "sidebar-footer" }, button, menu);
 }
@@ -163,7 +166,6 @@ export function buildSidebar(session: Session, active: string, area: "team" | "a
       const abbreviated = label && label.scrollWidth > label.clientWidth;
       if (!(desktop.matches && sidebar.hasAttribute("data-collapsed")) && !abbreviated) return;
       hideTip();
-      // Native popovers can restore focus while they are still closing.
       tipFrame = requestAnimationFrame(() => {
         if (sidebar.querySelector(".sidebar-popover:popover-open")) return;
         tipAnchor = target;

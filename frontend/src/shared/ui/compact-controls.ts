@@ -25,13 +25,17 @@ export function segments<T extends string>(
 
 export function rangeFields(
   labels: [string, string], values: [string, string], validate: (from: string, to: string) => string,
-  update: (from: string, to: string) => void, mode = "decimal",
+  update: (from: string, to: string) => void, mode: "numeric" | "decimal", unit?: "%",
 ) {
   const fields = labels.map((label, index) => h("input", {
-    "aria-label": label, inputmode: mode, value: values[index], placeholder: "—",
+    "aria-label": label, inputmode: mode, value: values[index],
+    placeholder: index === 0 ? "Минимум" : "Максимум",
   }) as HTMLInputElement);
   const error = h("p", { class: "compact-range-error", role: "status" });
-  const group = h("div", { class: "compact-range" }, ...fields.map((input, index) => h("label", {}, labels[index], input)));
+  const bounds = fields.map((input) => h("div", { class: "filter-range-bound" }, input,
+    unit ? h("span", { class: "filter-range-unit", "aria-hidden": "true" }, unit) : null));
+  const group = h("div", { class: "filter-range" },
+    bounds[0], h("span", { "aria-hidden": "true" }, "–"), bounds[1]);
   const element = h("div", {}, group, error);
   function set(from: string, to: string): void {
     fields[0].value = from;

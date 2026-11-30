@@ -2,6 +2,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -31,7 +32,7 @@ export async function request<T>(method: string, url: string, body?: object, sig
     return new Promise<T>(() => {});
   }
   if (!response.ok) {
-    throw new ApiError(response.status, await readErrorText(response));
+    throw await readError(response);
   }
   if (response.status === 204) {
     return undefined as T;
@@ -39,12 +40,12 @@ export async function request<T>(method: string, url: string, body?: object, sig
   return response.json();
 }
 
-async function readErrorText(response: Response): Promise<string> {
+async function readError(response: Response): Promise<ApiError> {
   const defaultText = "Не удалось выполнить действие. Попробуйте ещё раз";
   try {
     const data = await response.json();
-    return data.error ?? defaultText;
+    return new ApiError(response.status, typeof data?.error === "string" ? data.error : defaultText, data ?? undefined);
   } catch {
-    return defaultText;
+    return new ApiError(response.status, defaultText);
   }
 }

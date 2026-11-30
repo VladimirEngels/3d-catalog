@@ -1,16 +1,26 @@
 import { request } from "@shared/api/http";
 import type { Me, Role } from "@shared/api/types";
 
-export function login(email: string, password: string): Promise<Me> {
-  return request<Me>("POST", "/auth/login", { email, password });
+export async function getCurrentUser(): Promise<Me | null> {
+  const response = await fetch("/api/me");
+  return response.ok ? response.json() : null;
 }
 
-export function register(name: string, email: string, password: string): Promise<Me> {
-  return request<Me>("POST", "/auth/register", { name, email, password });
+export async function login(email: string, password: string): Promise<Me> {
+  const me = await request<Me>("POST", "/auth/login", { email, password });
+  window.siteSettings.announceSession(me.user.id);
+  return me;
 }
 
-export function logout(): Promise<void> {
-  return request<void>("POST", "/auth/logout");
+export async function register(name: string, email: string, password: string): Promise<Me> {
+  const me = await request<Me>("POST", "/auth/register", { name, email, password });
+  window.siteSettings.announceSession(me.user.id);
+  return me;
+}
+
+export async function logout(): Promise<void> {
+  await request<void>("POST", "/auth/logout");
+  window.siteSettings.announceSession(null);
 }
 
 export function changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -74,8 +84,8 @@ export function deleteTeam(teamId: number): Promise<void> {
   return request("DELETE", `/teams/${teamId}`);
 }
 
-export function leaveTeam(teamId: number): Promise<void> {
-  return request("POST", `/teams/${teamId}/leave`);
+export function leaveTeam(teamId: number, confirmPrivateModels = false): Promise<void> {
+  return request("POST", `/teams/${teamId}/leave`, { confirmPrivateModels });
 }
 
 export function getMembers(teamId: number): Promise<TeamMember[]> {

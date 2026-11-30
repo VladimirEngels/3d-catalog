@@ -3,7 +3,7 @@ import "../accounts.css";
 import { h } from "@shared/ui/dom";
 import { createInput, field } from "@shared/ui/form";
 import { login, logout } from "../api";
-import { authLink, goHome, showAuthForm } from "../components/auth-form";
+import { authLink, goHome, passwordField, showAuthForm } from "../components/auth-form";
 
 if (location.search.includes("logout")) {
   try {
@@ -12,16 +12,17 @@ if (location.search.includes("logout")) {
   history.replaceState(null, "", "/pages/login.html");
 }
 
-const emailInput = createInput({ type: "email", required: "", autocomplete: "email" });
+const emailInput = createInput({ type: "email", required: "", name: "email", autocomplete: "email", placeholder: "Введите электронную почту" });
 const passwordInput = createInput({
   type: "password",
   required: "",
-  autocomplete: "current-password",
+  name: "password", autocomplete: "current-password", placeholder: "Введите пароль",
 });
 
 showAuthForm({
-  subtitle: "Хранилище трёхмерных моделей команды",
-  fields: [field("Электронная почта", emailInput), field("Пароль", passwordInput)],
+  title: "Вход в систему",
+  subtitle: "Войдите в свой аккаунт",
+  fields: [field("Электронная почта", emailInput), passwordField("Пароль", passwordInput)],
   buttonText: "Войти",
   footer: h(
     "div",

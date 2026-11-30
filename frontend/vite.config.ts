@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { pageTitle } from "./src/shared/page-title";
 
 const root = import.meta.dirname;
 
@@ -13,6 +14,15 @@ for (const file of readdirSync(resolve(root, "pages"))) {
 }
 
 export default defineConfig({
+  plugins: [{
+    name: "catalog-page-metadata",
+    transformIndexHtml(_html, context) {
+      return [
+        { tag: "title", children: pageTitle(context.path), injectTo: "head" },
+        { tag: "link", attrs: { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" }, injectTo: "head" },
+      ];
+    },
+  }],
   resolve: {
     alias: {
       "@shared": resolve(root, "src/shared"),

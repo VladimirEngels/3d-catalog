@@ -1,0 +1,16 @@
+.support-link {
+  border: 0; padding: .25rem 0; background: transparent; color: var(--text-muted); font: inherit; cursor: pointer;
+}
+.support-link:hover { color: var(--text); text-decoration: underline; }
+.support-dialog { border: 1px solid var(--border); }
+.support-dialog header { display: flex; align-items: center; gap: .65rem; margin-bottom: .9rem; }
+.support-dialog header h2 { margin: 0; flex: 1; }
+.support-symbol {
+  display: grid; place-items: center; inline-size: 2rem; block-size: 2rem;
+  background: var(--accent-soft); border-radius: var(--radius);
+}
+.support-contact { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .7rem; }
+.support-contact input { flex: 1 1 11rem; min-width: 0; }
+.support-mail { display: flex; justify-content: center; width: 100%; gap: .45rem; }
+.support-dialog [role="status"] { margin: .6rem 0 0; }
+.support-dialog [role="status"]:empty { display: none; }

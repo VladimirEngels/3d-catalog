@@ -1,11 +1,10 @@
 import "@shared/styles/index.css";
 import "../accounts.css";
 import { ApiError } from "@shared/api/http";
-import type { Me } from "@shared/api/types";
 import { roleName, switchTeam } from "@shared/session";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
-import { acceptInvitation, previewInvitation } from "../api";
+import { acceptInvitation, getCurrentUser, previewInvitation } from "../api";
 
 const token = new URLSearchParams(location.search).get("token") ?? "";
 const encodedToken = encodeURIComponent(token);
@@ -24,11 +23,6 @@ function showCard(...content: (HTMLElement | string)[]): void {
       ),
     ),
   );
-}
-
-async function getCurrentUser(): Promise<Me | null> {
-  const response = await fetch("/api/me");
-  return response.ok ? response.json() : null;
 }
 
 try {

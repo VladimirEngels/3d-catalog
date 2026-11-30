@@ -745,3 +745,16 @@ textarea {
     min-height: 40px;
   }
 }
+
+.native-confirm {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-width: calc(100% - 2rem);
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.native-confirm::backdrop { background: rgb(0 0 0 / .58); }

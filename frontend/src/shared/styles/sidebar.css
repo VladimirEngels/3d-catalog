@@ -223,7 +223,7 @@
 .sidebar-popover:popover-open { animation: sidebar-popover-in 180ms var(--sidebar-ease) both; }
 .sidebar-popover.team-menu { position-anchor: --sidebar-team; top: calc(anchor(bottom) + 6px); }
 .sidebar-profile-menu { position-anchor: --sidebar-profile; bottom: calc(anchor(top) + 6px); }
-.sidebar-popover a {
+.sidebar-popover :is(a, .sidebar-support) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -235,7 +235,7 @@
   overflow-wrap: anywhere;
   text-decoration: none;
 }
-.sidebar-popover a:hover { background: var(--sidebar-hover); }
+.sidebar-popover :is(a, .sidebar-support):hover { background: var(--sidebar-hover); }
 .sidebar-popover .icon { width: 16px; height: 16px; }
 .sidebar-popover small { display: block; color: var(--sidebar-muted); }
 .sidebar-popover .sidebar-sign-out {
@@ -293,3 +293,5 @@
 @media (prefers-reduced-motion: reduce) {
   .sidebar, .sidebar *, .sidebar *::before, .sidebar *::after { transition: none !important; animation: none !important; }
 }
+
+.sidebar-support { border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; }

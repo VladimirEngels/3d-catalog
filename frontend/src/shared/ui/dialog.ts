@@ -50,15 +50,20 @@ export function showMessage(title: string, text: string): void {
 
 export function confirmAction(title: string, text: string, buttonText: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const close = openDialog(title, h("p", {}, text), [
-      dialogButton("Отмена", "btn", () => {
-        close();
-        resolve(false);
-      }),
-      dialogButton(buttonText, "btn primary", () => {
-        close();
-        resolve(true);
-      }),
-    ]);
+    const opener = document.activeElement;
+    const dialog = h("dialog", { class: "dialog native-confirm", "aria-label": title, closedby: "any" }) as HTMLDialogElement;
+    const cancel = dialogButton("Отмена", "btn", () => dialog.close());
+    dialog.append(h("h2", {}, title), h("p", {}, text),
+      h("div", { class: "form-actions" }, cancel,
+        dialogButton(buttonText, "btn primary", () => dialog.close("confirmed"))));
+    dialog.addEventListener("close", () => {
+      const confirmed = dialog.returnValue === "confirmed";
+      dialog.remove();
+      if (opener instanceof HTMLElement) opener.focus();
+      resolve(confirmed);
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
   });
 }

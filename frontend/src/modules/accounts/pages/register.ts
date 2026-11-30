@@ -4,7 +4,7 @@ import { ApiError } from "@shared/api/http";
 import { h } from "@shared/ui/dom";
 import { createInput, field } from "@shared/ui/form";
 import { previewInvitation, register } from "../api";
-import { authLink, getInviteToken, goHome, showAuthForm } from "../components/auth-form";
+import { authLink, getInviteToken, goHome, passwordField, showAuthForm } from "../components/auth-form";
 
 async function buildInviteNote(): Promise<HTMLElement[]> {
   const token = getInviteToken();
@@ -34,26 +34,27 @@ const nameInput = createInput({
   type: "text",
   required: "",
   maxlength: "100",
-  autocomplete: "name",
-  placeholder: "Как вас называть в команде",
+  name: "name", autocomplete: "name",
+  placeholder: "Введите ваше имя",
 });
-const emailInput = createInput({ type: "email", required: "", autocomplete: "email" });
+const emailInput = createInput({ type: "email", required: "", name: "email", autocomplete: "email", placeholder: "Введите электронную почту" });
 const passwordInput = createInput({
   type: "password",
   required: "",
   minlength: "8",
-  autocomplete: "new-password",
+  name: "password", autocomplete: "new-password", placeholder: "Создайте пароль",
 });
-const repeatInput = createInput({ type: "password", required: "", autocomplete: "new-password" });
+const repeatInput = createInput({ type: "password", required: "", name: "confirmPassword", autocomplete: "new-password", placeholder: "Повторите пароль" });
 
 showAuthForm({
-  subtitle: "Регистрация",
+  title: "Создать аккаунт",
+  subtitle: "Начните работу в 3D-Каталоге",
   fields: [
     ...(await buildInviteNote()),
     field("Имя", nameInput),
     field("Электронная почта", emailInput),
-    field("Пароль", passwordInput, "Не короче 8 символов"),
-    field("Пароль ещё раз", repeatInput),
+    passwordField("Пароль", passwordInput, "Не короче 8 символов"),
+    passwordField("Пароль ещё раз", repeatInput),
   ],
   buttonText: "Зарегистрироваться",
   footer: h(

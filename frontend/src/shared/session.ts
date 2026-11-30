@@ -45,6 +45,7 @@ export async function getSession(): Promise<Session> {
   }
 
   const me = await request<Me>("GET", "/me");
+  window.siteSettings.bindAccount(me.user.id, me.appearance);
 
   const savedTeamId = Number(localStorage.getItem(TEAM_KEY));
   const savedTeam = me.teams.find((team) => team.teamId === savedTeamId);

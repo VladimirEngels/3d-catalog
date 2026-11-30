@@ -37,8 +37,9 @@ function paintAvatar(element: HTMLElement, identity: AccountIdentity, baseUrl: s
   element.append(image);
 }
 
-export function userAvatar(identity: AccountIdentity, className: string, teamId?: number): HTMLElement {
-  const url = teamId ? `/api/teams/${teamId}/avatars/${identity.id}` : "/api/me/avatar";
+export function userAvatar(identity: AccountIdentity, className: string, context?: number | "admin"): HTMLElement {
+  const url = context === "admin" ? `/api/admin/users/${identity.id}/avatar`
+    : context ? `/api/teams/${context}/avatars/${identity.id}` : "/api/me/avatar";
   const element = h("span", { class: `account-avatar ${className}`, "aria-hidden": "true",
     "data-account-avatar": String(identity.id), "data-avatar-url": url });
   paintAvatar(element, snapshots.get(identity.id) ?? identity, url);

@@ -1,5 +1,12 @@
 (function () {
-  var KEY = "siteSettings";
+  var LEGACY_KEY = "siteSettings";
+  var PUBLIC_KEY = "siteSettings.public";
+  var SESSION_KEY = "siteSettings.session";
+  var accountPage = document.currentScript.dataset.scope === "account";
+  var accountId = null;
+  var hasAppearance = false;
+  var pending = Promise.resolve(true);
+  var failedChanges = {};
   var DEFAULT_COLORS = { accent: "#505050", menu: "#262626", highlight: "#dedede" };
   var OLD_DEFAULTS = [
     { accent: "#2d6047", menu: "#202b25", highlight: "#c8dba7" },
@@ -88,31 +95,62 @@
     css.setProperty("--border", "color-mix(in srgb, " + tint + " 20%, " + (dark ? "#353535" : "#eeeeee") + ")");
   }
 
-  function read() {
+  function normalize(value) {
+    var saved = Object.assign({}, DEFAULTS);
+    var choices = { theme: ["light", "dark", "system"], scale: [90, 100, 110, 125, 150],
+      menu: ["left", "right"], tiles: ["small", "medium", "large"], catalogView: ["grid", "table"],
+      motion: ["on", "off", "system"] };
+    Object.keys(choices).forEach(function (key) {
+      if (choices[key].includes(value?.[key])) saved[key] = value[key];
+    });
+    if (value?.palette === "custom" || Object.hasOwn(PALETTES, value?.palette)) saved.palette = value.palette;
+    saved.customColors = Object.assign({}, DEFAULT_COLORS);
+    Object.keys(DEFAULT_COLORS).forEach(function (key) {
+      var color = value?.customColors?.[key];
+      if (typeof color === "string" && /^#[\da-f]{6}$/i.test(color)) saved.customColors[key] = color;
+    });
+    return saved;
+  }
+
+  function readStored(key) {
+    try { return JSON.parse(localStorage.getItem(key) || "null"); }
+    catch (error) { return null; }
+  }
+
+  function store(key, value) {
     try {
-      var saved = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || "{}"));
-      var choices = { theme: ["light", "dark", "system"], scale: [90, 100, 110, 125],
-        menu: ["left", "right"], tiles: ["small", "medium", "large"], catalogView: ["grid", "table"],
-        motion: ["on", "off", "system"] };
-      Object.keys(choices).forEach(function (key) {
-        if (!choices[key].includes(saved[key])) saved[key] = DEFAULTS[key];
-      });
-      if (saved.palette !== "custom" && !Object.hasOwn(PALETTES, saved.palette)) {
-        saved.palette = DEFAULTS.palette;
-      }
-      saved.customColors = Object.assign({}, DEFAULTS.customColors, saved.customColors);
-      Object.keys(DEFAULT_COLORS).forEach(function (key) {
-        if (!/^#[\da-f]{6}$/i.test(saved.customColors[key])) saved.customColors[key] = DEFAULT_COLORS[key];
-      });
-      if (OLD_DEFAULTS.some(function (colors) { return sameColors(saved.customColors, colors); })) {
-        saved.customColors = Object.assign({}, DEFAULT_COLORS);
-      }
-      return saved;
-    } catch (error) {
-      return Object.assign({}, DEFAULTS, {
-        customColors: Object.assign({}, DEFAULTS.customColors),
-      });
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (error) { return false; }
+  }
+
+  function accountKey(id) { return "siteSettings.account." + id; }
+
+  var current = normalize(accountPage ? null : readStored(PUBLIC_KEY));
+
+  function read() { return normalize(current); }
+
+  function bindAccount(id, appearance) {
+    if (!accountPage || !id || id === accountId) return;
+    accountId = id;
+    failedChanges = {};
+    hasAppearance = appearance != null;
+    current = normalize(appearance);
+    store(accountKey(id), { settings: current, configured: hasAppearance });
+    apply(current);
+  }
+
+  function announceSession(id) { store(SESSION_KEY, id); }
+
+  function readLegacy() {
+    if (!accountId || hasAppearance) return null;
+    var previous = readStored(LEGACY_KEY);
+    if (!previous || typeof previous !== "object" || Array.isArray(previous)) return null;
+    var settings = normalize(previous);
+    if (OLD_DEFAULTS.some(function (colors) { return sameColors(settings.customColors, colors); })) {
+      settings.customColors = Object.assign({}, DEFAULT_COLORS);
     }
+    return settings;
   }
 
   function apply(settings) {
@@ -130,25 +168,84 @@
     applyColors(settings, dark);
   }
 
-  function save(settings) {
-    var persisted = true;
-    try {
-      localStorage.setItem(KEY, JSON.stringify(settings));
-    } catch (error) { persisted = false; }
-    apply(settings);
-    return persisted;
+  function save(settings, all) {
+    var next = normalize(settings);
+    if (!accountPage) {
+      current = next;
+      apply(current);
+      return Promise.resolve(store(PUBLIC_KEY, current));
+    }
+    if (!accountId) return Promise.resolve(false);
+
+    var id = accountId;
+    var changes = {};
+    Object.keys(next).forEach(function (key) {
+      if (all || !hasAppearance || JSON.stringify(next[key]) !== JSON.stringify(current[key])) {
+        changes[key] = next[key];
+      }
+    });
+    current = next;
+    apply(current);
+    pending = pending.then(async function () {
+      if (accountId !== id) return false;
+      var patch = Object.assign({}, failedChanges, changes);
+      if (!Object.keys(patch).length) return true;
+      try {
+        var response = await fetch("/api/me/appearance", {
+          method: "PATCH", keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accountId: id, changes: patch }),
+        });
+        if (response.ok) {
+          if (accountId === id) {
+            failedChanges = {};
+            hasAppearance = true;
+          }
+          var cached = readStored(accountKey(id))?.settings;
+          store(accountKey(id), { settings: normalize(Object.assign({}, cached, patch)), configured: true });
+          return true;
+        }
+      } catch (error) {}
+      if (accountId === id) failedChanges = patch;
+      return false;
+    });
+    return pending;
+  }
+
+  async function importLegacy() {
+    var settings = readLegacy();
+    if (!settings || !await save(settings, true)) return false;
+    try { localStorage.removeItem(LEGACY_KEY); } catch (error) {}
+    return true;
   }
 
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
-    apply(read());
+    apply(current);
   });
   matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", function () {
-    apply(read());
+    apply(current);
   });
   window.addEventListener("storage", function (event) {
-    if (event.key === KEY || event.key === null) apply(read());
+    if (accountPage && event.key === SESSION_KEY && accountId !== readStored(SESSION_KEY)) {
+      location.reload();
+      return;
+    }
+    var key = accountPage && accountId ? accountKey(accountId) : accountPage ? null : PUBLIC_KEY;
+    if (key && event.key === key && event.newValue !== null) {
+      var cached = readStored(key);
+      current = normalize(accountPage ? cached?.settings : cached);
+      if (accountPage) hasAppearance = cached?.configured === true;
+      apply(current);
+      window.dispatchEvent(new Event("site-settings-change"));
+    }
+  });
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted && accountPage) location.reload();
   });
 
-  apply(read());
-  window.siteSettings = { read: read, save: save, defaults: DEFAULTS, palettes: PALETTES, paletteColors: paletteColors };
+  window.siteSettings = {
+    read: read, save: save, bindAccount: bindAccount, announceSession: announceSession, readLegacy: readLegacy,
+    importLegacy: importLegacy, defaults: DEFAULTS, palettes: PALETTES, paletteColors: paletteColors,
+  };
+  if (!accountPage) apply(current);
 })();
