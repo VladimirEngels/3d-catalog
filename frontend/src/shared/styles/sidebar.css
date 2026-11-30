@@ -1,7 +1,7 @@
 .sidebar {
-  --sidebar-text: #ededed;
-  --sidebar-muted: color-mix(in srgb, var(--sidebar-text) 73%, var(--menu-bg));
-  --sidebar-quiet: color-mix(in srgb, var(--sidebar-text) 60%, var(--menu-bg));
+  --sidebar-text: var(--on-menu, #ededed);
+  --sidebar-muted: color-mix(in srgb, var(--sidebar-text) var(--menu-muted-strength, 73%), var(--menu-bg));
+  --sidebar-quiet: color-mix(in srgb, var(--sidebar-text) var(--menu-quiet-strength, 60%), var(--menu-bg));
   --sidebar-surface: color-mix(in srgb, var(--sidebar-text) 7%, var(--menu-bg));
   --sidebar-hover: color-mix(in srgb, var(--sidebar-text) 10%, var(--menu-bg));
   --sidebar-border: color-mix(in srgb, var(--sidebar-text) 13%, var(--menu-bg));
@@ -19,9 +19,6 @@
   background: var(--menu-bg);
   color: var(--sidebar-text);
   transition: width 170ms var(--sidebar-ease);
-}
-@supports (color: contrast-color(#000)) {
-  .sidebar { --sidebar-text: color-mix(in srgb, contrast-color(var(--menu-bg)) 93%, var(--menu-bg)); }
 }
 .sidebar .icon {
   width: 20px;

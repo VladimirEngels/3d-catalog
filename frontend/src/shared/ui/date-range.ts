@@ -8,6 +8,7 @@ export type DateRange = { from: string; to: string };
 const full = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const shortMonths = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 const months = new Intl.DateTimeFormat("ru-RU", { month: "long", timeZone: "UTC" });
+const FIRST_DATE = "0100-01-01", LAST_DATE = "9999-12-31";
 const iso = (date: Date) => date.toISOString().slice(0, 10);
 const at = (value: string) => new Date(value + "T00:00:00Z");
 export function calendarToday(): string {
@@ -21,6 +22,10 @@ export function recentDays(days: number): DateRange {
   return { from: iso(start), to };
 }
 export function dateRangeLabel({ from, to }: DateRange): string {
+  const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(at(value).valueOf()) &&
+    iso(at(value)) === value;
+  from = isDate(from) ? from : "";
+  to = isDate(to) ? to : "";
   const short = (value: string) => `${Number(value.slice(-2))} ${shortMonths[Number(value.slice(5, 7)) - 1]} ${value.slice(0, 4)}`;
   if (!from && !to) return "За всё время";
   if (from === to) return short(from);
@@ -56,8 +61,8 @@ export function dateRangePicker(options: {
   const close = button("×", () => dismiss(), "date-range-close");
   close.setAttribute("aria-label", "Закрыть календарь");
   const apply = button("Применить", () => commit(), "btn small primary") as HTMLButtonElement;
-  const previous = button("‹", () => move(-1));
-  const next = button("›", () => move(1));
+  const previous = button("‹", () => move(-1)) as HTMLButtonElement;
+  const next = button("›", () => move(1)) as HTMLButtonElement;
   previous.setAttribute("aria-label", "Предыдущий месяц");
   next.setAttribute("aria-label", "Следующий месяц");
   const draft = () => ({ from: from.value, to: to.value });
@@ -103,20 +108,24 @@ export function dateRangePicker(options: {
     const index = month.getUTCMonth();
     monthSelect.value = String(index);
     if (!yearSelect.options.length || !Array.from(yearSelect.options).some((option) => Number(option.value) === year)) {
-      const current = new Date().getFullYear();
       yearSelect.replaceChildren();
-      for (let y = Math.min(year - 10, current - 25); y <= Math.max(year + 10, current + 5); y++) {
+      for (let y = Math.max(100, year - 50); y <= Math.min(9999, year + 50); y++) {
         yearSelect.append(h("option", { value: String(y) }, String(y)));
       }
     }
     yearSelect.value = String(year);
+    previous.disabled = year === 100 && index === 0;
+    next.disabled = year === 9999 && index === 11;
     const offset = (new Date(Date.UTC(year, index, 1)).getUTCDay() + 6) % 7;
     days.replaceChildren(...Array.from({ length: offset }, () => h("span")));
     let currentDay: HTMLElement | undefined;
+    const prefix = iso(new Date(Date.UTC(year, index, 1))).slice(0, 7);
+    const focusable = focusDay ?? [first, last, calendarToday()].find((value) => value.startsWith(prefix)) ?? prefix + "-01";
     for (let day = 1; day <= new Date(Date.UTC(year, index + 1, 0)).getUTCDate(); day++) {
       const date = iso(new Date(Date.UTC(year, index, day)));
       const item = button(String(day), () => pick(date));
       item.dataset.date = date;
+      item.tabIndex = date === focusable ? 0 : -1;
       item.setAttribute("aria-label", full.format(at(date)));
       const edge = date === first || date === last;
       item.setAttribute("aria-pressed", String(edge));
@@ -131,9 +140,11 @@ export function dateRangePicker(options: {
     const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
     if (!date || offset === undefined) return;
     event.preventDefault();
-    month = at(date);
-    month.setUTCDate(month.getUTCDate() + offset);
-    render(iso(month));
+    const day = at(date);
+    day.setUTCDate(day.getUTCDate() + offset);
+    if (day < at(FIRST_DATE) || day > at(LAST_DATE)) return;
+    month = day;
+    render(iso(day));
   });
   for (const select of [monthSelect, yearSelect]) {
     select.addEventListener("change", () => {
@@ -147,8 +158,8 @@ export function dateRangePicker(options: {
       if (field.value && field.validity.valid) month = at(field.value);
       render();
     });
-    field.min = "0100-01-01";
-    field.max = "9999-12-31";
+    field.min = FIRST_DATE;
+    field.max = LAST_DATE;
   }
   panel.append(
     h("header", {}, h("strong", {}, options.title), close),

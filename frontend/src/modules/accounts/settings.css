@@ -57,6 +57,7 @@ button.settings-sample { cursor: pointer; }
 .settings-select .icon { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); width: 11px; height: 11px; pointer-events: none; color: var(--text-muted); }
 @supports (appearance: base-select) {
   .settings-select select, .settings-select select::picker(select) { appearance: base-select; }
+  .settings-select select { align-items: center; }
   .settings-select select::picker-icon { display: none; }
   .settings-select select::picker(select) {
     margin-top: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px;

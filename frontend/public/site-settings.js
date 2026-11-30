@@ -45,12 +45,16 @@
       Object.hasOwn(PALETTES, name) ? PALETTES[name] : DEFAULT_COLORS;
     var neutral = dark && sameColors(selected, DEFAULT_COLORS);
     var menu = neutral ? "#202020" : selected.menu;
+    var renderedMenu = dark ? "#" + [1, 3, 5].map(function (i) {
+      return Math.round(parseInt(menu.slice(i, i + 2), 16) * 0.65).toString(16).padStart(2, "0");
+    }).join("") : menu;
     return {
       menu: dark ? "color-mix(in srgb, " + menu + " 65%, #000000)" : menu,
       accent: dark ? selected.highlight : selected.accent,
       highlight: selected.highlight,
       bar: dark ? "color-mix(in srgb, " + menu + " 85%, #ffffff)" : menu,
       tint: neutral ? "#808080" : selected.accent,
+      menuText: textOn(renderedMenu),
     };
   }
 
@@ -63,10 +67,15 @@
       ? (dark ? "#e2e2e2" : "#343434") : main;
     css.setProperty("--accent", ink);
     css.setProperty("--accent-fill", main);
-    css.setProperty("--on-accent", textOn(main));
+    var onAccent = textOn(main);
+    css.setProperty("--on-accent", onAccent);
     css.setProperty("--accent-soft", "color-mix(in srgb, " + main + " 20%, var(--surface))");
-    css.setProperty("--accent-hover", "color-mix(in srgb, " + main + " 70%, #ffffff)");
+    var hoverTint = onAccent === "#ffffff" ? "#000000" : "#ffffff";
+    css.setProperty("--accent-hover", "color-mix(in srgb, " + main + " 85%, " + hoverTint + ")");
     css.setProperty("--menu-bg", c.menu);
+    css.setProperty("--on-menu", c.menuText);
+    css.setProperty("--menu-muted-strength", settings.palette === "custom" ? "100%" : "73%");
+    css.setProperty("--menu-quiet-strength", settings.palette === "custom" ? "100%" : "60%");
     css.setProperty("--menu-active", c.highlight);
     css.setProperty("--menu-active-text", textOn(c.highlight));
     css.setProperty("--bar-bg", c.bar);
