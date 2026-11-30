@@ -1,5 +1,5 @@
 import { ApiError, request } from "@shared/api/http";
-import type { ModelFormat } from "@modules/catalog/api";
+import type { ModelFormat, ModelVisibility } from "@modules/catalog/api";
 
 export interface DuplicateModel {
   id: number;
@@ -59,6 +59,7 @@ function sendForm<T>(
 }
 
 export interface UploadFields {
+  visibility: ModelVisibility;
   name: string;
   description: string;
   tags: string;
@@ -67,6 +68,7 @@ export interface UploadFields {
 
 export interface UploadAnalysis {
   format: ModelFormat;
+  orientation: string;
   mainFile: string;
   triangles: number;
   vertices: number;
@@ -92,9 +94,10 @@ export function uploadModel(
   file: File,
   fields: UploadFields,
   onProgress: (percent: number) => void,
-): Promise<{ modelId: number; textureCount: number }> {
+): Promise<{ modelId: number; versionId: number; textureCount: number }> {
   const form = new FormData();
   form.append("name", fields.name);
+  form.append("visibility", fields.visibility);
   form.append("description", fields.description);
   form.append("tags", fields.tags);
   for (const id of fields.collectionIds) form.append("collectionIds", String(id));
@@ -108,7 +111,7 @@ export function uploadVersion(
   file: File,
   comment: string,
   onProgress: (percent: number) => void,
-): Promise<{ versionNumber: number }> {
+): Promise<{ versionId: number; versionNumber: number }> {
   const form = new FormData();
   form.append("comment", comment);
   form.append("file", file);

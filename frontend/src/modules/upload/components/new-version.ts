@@ -24,12 +24,12 @@ export function openNewVersionDialog(teamId: number, modelId: number): void {
 
     sendButton.setAttribute("disabled", "");
     try {
-      await uploadVersion(teamId, modelId, file, commentInput.value, (percent) => {
+      const { versionId } = await uploadVersion(teamId, modelId, file, commentInput.value, (percent) => {
         statusBox.textContent =
           percent < 100 ? `Загрузка файла: ${percent} %` : "Система разбирает модель…";
       });
       statusBox.textContent = "Создаём картинку-превью…";
-      await createAndSavePreview(teamId, modelId);
+      await createAndSavePreview(teamId, modelId, versionId);
       location.hash = "versions";
       location.reload();
     } catch (error) {

@@ -7,6 +7,7 @@ import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { formatBytes, formatDate, formatMoment, formatNumber } from "@shared/ui/format";
 import { mountLayout } from "@shared/ui/layout";
+import { setPageTitle } from "@shared/page-title";
 import {
   deleteModel,
   fileDownloadUrl,
@@ -17,6 +18,7 @@ import {
   type ModelCard,
   type ModelFile,
 } from "../api";
+import { privateModelBadge } from "../components/tile";
 import { openAddToCollectionDialog } from "../components/collection-dialogs";
 import { openEditDialog } from "../components/edit-model";
 import { createAndSavePreview } from "../components/preview";
@@ -31,6 +33,7 @@ const modelId = Number(new URLSearchParams(location.search).get("id"));
 const requestedJobId = Number(new URLSearchParams(location.search).get("result"));
 
 function showProblem(title: string, text: string): void {
+  setPageTitle(title);
   main.replaceChildren(
     h("div", { class: "crumbs" }, h("a", { href: "/pages/catalog.html" }, "Каталог")),
     h("div", { class: "empty-box" }, h("b", {}, title), text),
@@ -95,7 +98,7 @@ function buildInfoPanel(teamId: number, card: ModelCard, activeResult?: ModelFil
     editButton.dataset.editModel = "";
     editButton.addEventListener("click", () => openEditDialog(teamId, card, (metadata) => {
       Object.assign(card, metadata);
-      document.title = `${card.name} — 3D-Каталог`;
+      setPageTitle(card.name);
       const breadcrumb = main.querySelector(".crumbs")?.lastChild;
       if (breadcrumb?.nodeType === Node.TEXT_NODE) breadcrumb.textContent = ` / ${card.name}`;
       const download = panel.querySelector(".model-download")!;
@@ -163,7 +166,7 @@ function buildInfoPanel(teamId: number, card: ModelCard, activeResult?: ModelFil
   if (session.team) {
     const addButton = h("button", { class: "btn link pill-add", type: "button" }, "+ в коллекцию");
     addButton.addEventListener("click", () =>
-      openAddToCollectionDialog(teamId, [card.id], () => location.reload(), canManageCollections),
+      openAddToCollectionDialog(teamId, [card.id], () => location.reload(), canManageCollections, card.visibility === "private"),
     );
     collections.append(addButton);
   }
@@ -171,9 +174,10 @@ function buildInfoPanel(teamId: number, card: ModelCard, activeResult?: ModelFil
   const panel = h(
     "div",
     { class: "panel" },
-    h("h2", { class: "model-title" }, card.name),
+    h("div", { class: "model-heading-name" }, h("h2", { class: "model-title" }, card.name), privateModelBadge(card.visibility, true)),
     h("div", { class: "author" }, `${card.authorName} · добавлена ${formatDate(card.createdAt)}`),
     actions,
+    card.canEdit ? orientationControls(teamId, card, activeResult) : null,
     h("h3", {}, `Исходная версия v${card.current.versionNumber}`),
     h(
       "dl",
@@ -447,9 +451,23 @@ function buildTabs(
   return [tabBar, content];
 }
 
+function catalogBackLink(): HTMLElement {
+  const from = new URLSearchParams(location.search).get("catalog");
+  const href = "/pages/catalog.html" + (from ? "?" + new URLSearchParams(from) : "");
+  const link = h("a", { href }, "Каталог");
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (document.referrer === new URL(href, location.origin).href && history.length > 1) {
+      event.preventDefault();
+      history.back();
+    }
+  });
+  return link;
+}
+
 async function showCard(teamId: number): Promise<void> {
   const card = await getModel(teamId, modelId);
-  document.title = `${card.name} — 3D-Каталог`;
+  setPageTitle(card.name);
   const converted = card.files.filter((file) => file.converted).sort((a, b) => b.id - a.id);
   const activeResult =
     requestedJobId > 0
@@ -461,7 +479,7 @@ async function showCard(teamId: number): Promise<void> {
 
   const viewerBox = h("div", { class: "viewer" });
   const qualityPanel = h("div");
-  const sourceVersion = card.versions.find((version) => version.number === activeResult?.sourceVersionNumber);
+  const sourceVersion = card.versions.find((version) => version.number === (activeResult?.sourceVersionNumber ?? card.current.versionNumber));
   const versionId = sourceVersion?.id ?? card.current.versionId;
   const versionNumber = sourceVersion?.number ?? card.current.versionNumber;
   const resultNumber = activeResult ? converted.length - converted.indexOf(activeResult) : undefined;
@@ -471,8 +489,8 @@ async function showCard(teamId: number): Promise<void> {
   main.append(
     h(
       "div",
-      { class: "crumbs" },
-      h("a", { href: "/pages/catalog.html" }, "Каталог"),
+      { class: "crumbs model-crumbs" },
+      catalogBackLink(),
       ` / ${card.name}`,
     ),
     ...(activeResult && historicalResult
@@ -495,6 +513,8 @@ async function showCard(teamId: number): Promise<void> {
           mainUrl: `/api/teams/${teamId}/models/${card.id}/files/${activeResult.id}`,
           assets: [],
           archive: activeResult.name.toLowerCase().endsWith(".zip"),
+          frontZ: sourceVersion?.frontZ,
+          orientation: sourceVersion?.orientation,
         }
       : undefined;
     let source = !resultView;
@@ -578,8 +598,23 @@ async function showCard(teamId: number): Promise<void> {
 
   await setupViewer();
   if (!card.current.hasPreview && card.canEdit) {
-    createAndSavePreview(teamId, card.id);
+    createAndSavePreview(teamId, card.id, card.current.versionId);
   }
+}
+
+function orientationControls(teamId: number, card: ModelCard, result?: ModelFile): HTMLElement {
+  const version = card.versions.find(item => item.number === (result?.sourceVersionNumber ?? card.current.versionNumber))!;
+  const button = h("button", { type: "button", class: "btn small" }, "Поменять местами перед и зад") as HTMLButtonElement;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    if (await createAndSavePreview(teamId, card.id, version.id, { from: version.frontZ, to: -version.frontZ })) {
+      location.reload();
+    } else {
+      button.disabled = false;
+      showMessage("Не удалось обновить фронтальный вид", "Обновите страницу и попробуйте ещё раз.");
+    }
+  });
+  return h("details", {}, h("summary", {}, "Ручная ориентация"), button);
 }
 
 if (session.team === null) {

@@ -30,7 +30,7 @@ function numberRange(integer: boolean) {
 
 export function buildFilters(
   filters: CatalogFilters, data: CatalogResponse, onChange: () => void,
-  onReset: () => void, onHide: () => void, openGroups: Set<string>,
+  onReset: () => void, openGroups: Set<string>,
 ) {
   const badges: (() => void)[] = [];
   function group(title: string, state: () => string, ...contents: HTMLElement[]): HTMLElement {
@@ -50,9 +50,6 @@ export function buildFilters(
   }
   const reset = button("Сбросить", onReset, "filter-reset");
   const count = h("span", { class: "filter-count" });
-  const hide = button("", onHide, "filter-hide");
-  hide.append(icon("close"));
-  hide.setAttribute("aria-label", "Скрыть фильтры");
   const formatButtons = FORMATS.map(({ value, label }) => {
     const element = button(label, () => {
       const selected = filters.formats.includes(value);
@@ -78,7 +75,7 @@ export function buildFilters(
   badges.push(() => { clearGeometry.hidden = !filters.minTriangles && !filters.maxTriangles; });
 
   const scoreRange = rangeFields(["От, %", "До, %"], [filters.minQuality, filters.maxQuality], numberRange(false),
-    (from, to) => { filters.minQuality = from.replace(",", "."); set("maxQuality", to.replace(",", ".")); syncSlider(); });
+    (from, to) => { filters.minQuality = from.replace(",", "."); set("maxQuality", to.replace(",", ".")); syncSlider(); }, "decimal", "%");
   const thumbs = ["Минимальная похожесть", "Максимальная похожесть"].map((label) => h("input",
     { type: "range", min: "0", max: "100", step: "0.01", "aria-label": label }) as HTMLInputElement);
   const track = h("div", { class: "filter-score-track" }, ...thumbs);
@@ -164,7 +161,7 @@ export function buildFilters(
   renderTags();
 
   const element = h("aside", { class: "catalog-inspector", id: "catalog-filters", "aria-label": "Фильтры каталога" },
-    h("header", { class: "inspector-header" }, icon("settings"), h("h2", {}, "Фильтры"), count, reset, hide),
+    h("header", { class: "inspector-header" }, icon("settings"), h("h2", {}, "Фильтры"), count, reset),
     group("Формат файла", () => String(filters.formats.length || ""), h("div", { class: "filter-options" }, ...formatButtons), scope),
     group("Состав модели", () => String(Number(Boolean(filters.skeleton)) + Number(Boolean(filters.textures)) || ""),
       composition("skeleton", "Скелет"), composition("textures", "Текстуры")),

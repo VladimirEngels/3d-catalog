@@ -1,7 +1,6 @@
 import type { ModelView } from "@modules/catalog/api";
 import type { UploadAnalysis } from "../api";
 
-// The server supports larger archives. Keep the browser's decompression allocation bounded.
 const MAX_PREVIEW_BYTES = 128 * 1024 * 1024;
 
 export async function prepareFilePreview(file: File, analysis: UploadAnalysis, signal: AbortSignal) {

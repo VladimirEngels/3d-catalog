@@ -89,10 +89,12 @@ export async function openAddToCollectionDialog(
   modelIds: number[],
   onDone: () => void,
   canShare: boolean,
+  privateModels = false,
 ): Promise<void> {
+  canShare = canShare && !privateModels;
   let collections;
   try {
-    collections = (await getCollections(teamId)).filter((collection) => collection.canManage);
+    collections = (await getCollections(teamId)).filter((collection) => collection.canManage && (!privateModels || collection.visibility === "private"));
   } catch (error) {
     const close = openDialog("Не удалось загрузить коллекции", h("p", {}, errorText(error)),
       [dialogButton("Закрыть", "btn", () => close())]);

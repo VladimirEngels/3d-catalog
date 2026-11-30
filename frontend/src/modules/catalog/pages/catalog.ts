@@ -1,5 +1,6 @@
 import { openCreateTeamDialog, showInvitationList } from "@modules/accounts/index";
 import { openConvertDialog } from "@modules/conversion/index";
+import { setPageTitle } from "@shared/page-title";
 import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
 import { dateRangeLabel } from "@shared/ui/date-range";
 import { changeSetting, readSettings } from "@shared/settings";
@@ -48,6 +49,7 @@ function emptyFilters(): CatalogFilters {
     tagMode: "",
     author: "",
     collection: "",
+    visibility: "",
     days: "",
     sort: "new",
   };
@@ -90,6 +92,8 @@ function readFilters(): CatalogFilters {
     try { filters.tz = new Intl.DateTimeFormat("ru", { timeZone: read("tz") }).resolvedOptions().timeZone; } catch {}
   }
   filters.author = read("author") === "me" ? "me" : num("author", /^\d+$/, 2147483647);
+  const visibility = read("visibility");
+  filters.visibility = visibility === "shared" || visibility === "private" ? visibility : "";
   filters.collection = num("collection", /^\d+$/, 2147483647);
   filters.days = filters.from || filters.to ? "" : num("days", /^\d+$/, 36500);
   filters.tags = [...new Set(params.getAll("tag").map((tag) => tag.trim().toLowerCase())
@@ -138,7 +142,6 @@ function showCatalog(teamId: number): void {
   const tiles = new Map<number, { key: string; node: HTMLElement }>();
   let filterTimer: number | undefined;
   const openGroups = new Set(["Формат файла", "Состав модели", "Геометрия", "Визуальная похожесть", "Дата добавления"]);
-  const panelKey = "catalogFiltersOpen";
 
   const countText = h("span", { class: "sub" });
   const chips = h("div", { class: "chips" });
@@ -157,15 +160,20 @@ function showCatalog(teamId: number): void {
   );
   const toggleCount = h("span", { class: "filter-count" });
   filterToggle.append(toggleCount);
-  function showPanel(open: boolean, remember = true): void {
-    filtersHolder.hidden = !open;
-    main.classList.toggle("inspector-open", open);
+  const closeFilters = h("button", { type: "button", class: "btn catalog-filter-close" }, "Готово");
+  filtersHolder.append(closeFilters);
+  function showMobileFilters(open: boolean): void {
+    filtersHolder.classList.toggle("mobile-open", open);
     filterToggle.setAttribute("aria-expanded", String(open));
-    if (remember) localStorage.setItem(panelKey, String(open));
+    (open ? closeFilters : filterToggle).focus();
   }
-  showPanel(localStorage.getItem(panelKey) === null ? matchMedia("(min-width: 1101px)").matches :
-    localStorage.getItem(panelKey) === "true", false);
-  filterToggle.addEventListener("click", () => showPanel(Boolean(filtersHolder.hidden)));
+  filterToggle.addEventListener("click", () => showMobileFilters(!filtersHolder.classList.contains("mobile-open")));
+  closeFilters.addEventListener("click", () => showMobileFilters(false));
+  filtersHolder.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented && closeFilters.getClientRects().length) {
+      showMobileFilters(false);
+    }
+  });
   const head = h("div", { class: "page-head" }, h("h1", {}, "Каталог"), countText);
   if (can(session, "upload")) {
     head.append(
@@ -233,19 +241,37 @@ function showCatalog(teamId: number): void {
   function setViewMode(mode: "grid" | "table", persist = true): void {
     if (viewMode === mode) return;
     viewMode = mode;
-    if (persist) changeSetting("catalogView", mode);
+    if (persist) void changeSetting("catalogView", mode);
     gridButton.classList.toggle("on", mode === "grid");
     tableButton.classList.toggle("on", mode === "table");
     renderResults();
   }
   gridButton.addEventListener("click", () => setViewMode("grid"));
   tableButton.addEventListener("click", () => setViewMode("table"));
-  window.addEventListener("storage", (event) => {
-    if (event.key === "siteSettings" || event.key === null) setViewMode(readSettings().catalogView, false);
-  });
+  window.addEventListener("site-settings-change", () => setViewMode(readSettings().catalogView, false));
 
+  const privacyTabs = h("div", { class: "tabs catalog-visibility-tabs", role: "group", "aria-label": "Доступ к моделям" });
+  for (const [value, label] of [["", "Все модели"], ["shared", "Общие"], ["private", "Личные"]] as const) {
+    const button = h("button", { type: "button", "aria-pressed": String(filters.visibility === value) },
+      value === "private" ? icon("lock") : null, label);
+    button.addEventListener("click", () => {
+      if (filters.visibility === value) return;
+      filters.visibility = value;
+      for (const tab of privacyTabs.children) tab.setAttribute("aria-pressed", String(tab === button));
+      lastData = null;
+      items = [];
+      countText.textContent = "";
+      results.replaceChildren(h("p", { class: "muted", role: "status" }, "Загрузка моделей…"));
+      footer.replaceChildren();
+      clearSelection();
+      panelIsStale = true;
+      void reload();
+    });
+    privacyTabs.append(button);
+  }
   main.append(
     head,
+    privacyTabs,
     h(
       "div",
       { class: "toolbar" },
@@ -261,10 +287,11 @@ function showCatalog(teamId: number): void {
   );
 
   function resetFilters(): void {
-    const { sort, query } = filters;
+    const { sort, query, visibility } = filters;
     filters = emptyFilters();
     filters.sort = sort;
     filters.query = query;
+    filters.visibility = visibility;
     panelIsStale = true;
     void reload();
   }
@@ -353,7 +380,7 @@ function showCatalog(teamId: number): void {
         ? "Добавьте первую модель, и она появится здесь."
         : "Когда участники добавят модели, они появятся здесь.";
       results.replaceChildren(
-        h("div", { class: "empty-box" }, h("b", {}, "В каталоге пока нет моделей"), text),
+        h("div", { class: "empty-box" }, h("b", {}, filters.visibility ? "В этой вкладке пока нет моделей" : "В каталоге пока нет моделей"), filters.visibility ? null : text),
       );
     } else if (items.length === 0) {
       const clear = h("button", { class: "btn", type: "button" }, "Сбросить фильтры");
@@ -388,7 +415,7 @@ function showCatalog(teamId: number): void {
       });
       while (grid.children.length > nodes.length) grid.lastElementChild?.remove();
     } else {
-      results.replaceChildren(buildTable(items));
+      results.replaceChildren(buildTable(items, selection));
     }
 
     footer.replaceChildren();
@@ -433,7 +460,7 @@ function showCatalog(teamId: number): void {
       openAddToCollectionDialog(teamId, [...selected], async () => {
         clearSelection();
         collections = await getCollections(teamId);
-      }, can(session, "collections"));
+      }, can(session, "collections"), items.some((item) => selected.has(item.id) && item.visibility === "private"));
     });
     const closeButton = h(
       "button",
@@ -476,10 +503,9 @@ function showCatalog(teamId: number): void {
         : `найдено ${data.found} из ${data.teamTotal}`;
     if (panelIsStale) {
       inspector?.dispose();
-      inspector = buildFilters(filters, data, scheduleReload, resetFilters, () => {
-        showPanel(false); filterToggle.focus();
-      }, openGroups);
-      filtersHolder.replaceChildren(inspector.element);
+      inspector?.element.remove();
+      inspector = buildFilters(filters, data, scheduleReload, resetFilters, openGroups);
+      filtersHolder.prepend(inspector.element);
       panelIsStale = false;
     }
     renderChips(data);
@@ -516,6 +542,7 @@ function showCatalog(teamId: number): void {
     const params = catalogParams(filters);
     if (linkTeam === teamId) params.set("workspace", String(teamId));
     history.replaceState(history.state, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
+    setPageTitle(collections.find(collection => String(collection.id) === filters.collection)?.name);
     results.classList.add("is-loading");
     try {
       const data = await getModels(teamId, filters, 0);

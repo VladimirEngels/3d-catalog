@@ -171,7 +171,6 @@ export function buildVisualComparison(visual: Visual, imageBase: string): HTMLEl
     outgoing?.remove();
     outgoing = displayed;
     displayed = pair;
-    // Keep the old frame visible under the decoded pair during the crossfade.
     if (outgoing) {
       outgoing.setAttribute("aria-hidden", "true");
       outgoing.classList.add("visual-outgoing");

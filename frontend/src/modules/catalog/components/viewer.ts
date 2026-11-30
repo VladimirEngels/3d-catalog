@@ -17,7 +17,7 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   const scene = new THREE.Scene();
-  addLights(scene);
+  addLights(scene, view);
   const camera = new THREE.PerspectiveCamera(35, 1);
 
   let model: Object3D;
@@ -40,7 +40,7 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
     return { close: () => message.remove(), diagnostics: null, mode };
   }
   scene.add(model);
-  frameCamera(camera, model);
+  frameCamera(camera, model, view);
   message.remove();
   container.prepend(renderer.domElement);
 
@@ -92,7 +92,6 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
   const cancelFlight = () => { flight = undefined; };
   controls.addEventListener("start", cancelFlight);
   function zoomDuringDrag(event: WheelEvent): void {
-    // OrbitControls skips wheel input during a drag and leaves the event uncanceled.
     if (event.defaultPrevented || !controls.enabled || !controls.enableZoom) return;
     event.preventDefault();
     const units = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
@@ -199,7 +198,7 @@ export async function showViewer(container: HTMLElement, toolbar: HTMLElement, v
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     if (!fitted) {
-      frameCamera(camera, model, true);
+      frameCamera(camera, model, view, true);
       controls.update();
       controls.saveState();
       fitted = true;

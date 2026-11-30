@@ -4,6 +4,7 @@ import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { icon, type IconName } from "@shared/ui/icons";
 import { mountLayout, pageHead } from "@shared/ui/layout";
+import { ApiError } from "@shared/api/http";
 import { deleteCollection, getCollections, renameCollection, setCollectionVisibility, type Collection, type CollectionVisibility } from "../api";
 import { buildCollectionCover } from "../components/collection-cover";
 import { openCreateCollectionDialog, openNameDialog } from "../components/collection-dialogs";
@@ -120,7 +121,14 @@ function buildCard(collection: Collection): HTMLElement {
         : "После изменения видимости другие участники потеряют доступ к этой коллекции.";
       if (!await confirmAction("Изменить видимость?", text, "Изменить")) return;
       try {
-        await setCollectionVisibility(teamId, collection.id, privateCollection ? "shared" : "private");
+        try {
+          await setCollectionVisibility(teamId, collection.id, privateCollection ? "shared" : "private");
+        } catch (error) {
+          if (!privateCollection || !(error instanceof ApiError) || error.details?.privateModels !== true) throw error;
+          if (!await confirmAction("Исключить личные модели?",
+            "Личные модели останутся в каталоге с прежним доступом. Они будут убраны из этой коллекции.", "Исключить и открыть")) return;
+          await setCollectionVisibility(teamId, collection.id, "shared", true);
+        }
         await load(privateCollection ? "Коллекция стала общей" : "Коллекция стала личной", collection.id);
       } catch (error) { showMessage("Не удалось изменить видимость", errorText(error)); }
     });

@@ -1,4 +1,5 @@
 import { createAndSavePreview, showViewer } from "@modules/catalog/index";
+import { modelVisibility } from "@modules/catalog/components/model-visibility";
 import { can, getSession } from "@shared/session";
 import { dialogButton, openDialog } from "@shared/ui/dialog";
 import { h } from "@shared/ui/dom";
@@ -36,6 +37,7 @@ const nameInput = createInput({ type: "text", required: "", maxlength: "200", pl
 const description = h("textarea", { maxlength: "5000", rows: "2", placeholder: "Назначение и особенности модели" }) as HTMLTextAreaElement;
 const tags = buildUploadTags(updateMetadata);
 const collections = buildUploadCollections(team.teamId, updateMetadata);
+const visibility = modelVisibility("shared", true, collections.setVisibility);
 const submit = h("button", { class: "btn primary", type: "submit" }, "Добавить в каталог") as HTMLButtonElement;
 const saveError = h("p", { class: "upload-inline-error", role: "alert" });
 const progress = h("progress", { max: "100", hidden: "", "aria-label": "Отправка файла" }) as HTMLProgressElement;
@@ -84,7 +86,7 @@ const cancel = h("a", { class: "btn upload-cancel", href: "/pages/catalog.html" 
 const details = h("section", { class: "upload-panel upload-details" },
   h("h2", {}, "Информация о модели"),
   field("Название", nameInput), field("Описание", description, undefined, "необязательно"),
-  tags.element, collections.element, saveError, h("div", { class: "upload-actions" }, submit, cancel));
+  tags.element, visibility.element, collections.element, saveError, h("div", { class: "upload-actions" }, submit, cancel));
 const form = h("form", { class: "upload-form" }, h("div", { class: "upload-left" }, preview, stats), details);
 main.append(h("div", { class: "upload-workspace" },
   h("div", { class: "crumbs" }, h("a", { href: "/pages/catalog.html" }, "Каталог"), " / Добавить модель"),
@@ -112,7 +114,7 @@ function updateMetadata(): void {
     tags.recommend(recommendTags(analysis, nameInput.value, selectedFile?.name ?? "", workspaceTags, tags.tags));
   }, 140);
   const dirty = phase !== "saved" && Boolean(selectedFile || nameInput.value || description.value || tags.tags.size ||
-    tags.input.value || collections.ids.size);
+    tags.input.value || collections.ids.size || visibility.value !== "shared");
   if (dirty) window.addEventListener("beforeunload", warnUnload);
   else window.removeEventListener("beforeunload", warnUnload);
 }
@@ -198,7 +200,7 @@ async function selectFile(file: File): Promise<void> {
       stage.hidden = false;
       dropzone.hidden = true;
       let warning = "";
-      const instance = await showViewer(stage, modes, assets.view, "normal", { signal, warn: (text) => { warning ||= text; } });
+      const instance = await showViewer(stage, modes, { ...assets.view, orientation: analysis.orientation }, "normal", { signal, warn: (text) => { warning ||= text; } });
       if (signal.aborted) { instance.close(); return; }
       scene = instance;
       sceneActions.hidden = false;
@@ -308,7 +310,7 @@ form.addEventListener("submit", async (event) => {
   try {
     const result = await uploadModel(team.teamId, selectedFile, {
       name: nameInput.value.trim(), description: description.value, tags: [...tags.tags].join(","),
-      collectionIds: [...collections.ids],
+      collectionIds: [...collections.ids], visibility: visibility.value,
     }, (percent) => {
       if (percent < 100) {
         progress.value = percent;
@@ -321,7 +323,7 @@ form.addEventListener("submit", async (event) => {
     progress.hidden = true;
     setPhase("saved");
     setStatus("Модель добавлена в каталог", "ok");
-    await createAndSavePreview(team.teamId, result.modelId);
+    await createAndSavePreview(team.teamId, result.modelId, result.versionId);
     location.href = `/pages/model.html?id=${result.modelId}`;
   } catch (error) {
     progress.hidden = true;

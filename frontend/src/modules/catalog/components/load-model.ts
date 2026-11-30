@@ -6,6 +6,7 @@ import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { unzip, type Unzipped } from "fflate";
 import type { ModelView } from "../api";
+import { presentationView } from "@shared/model-orientation";
 
 function createDefaultMaterial(geometry: THREE.BufferGeometry): THREE.Material {
   return new THREE.MeshStandardMaterial({
@@ -208,7 +209,7 @@ export function disposeModel(model: THREE.Object3D): void {
   for (const skeleton of skeletons) skeleton.dispose();
 }
 
-export function frameCamera(camera: THREE.PerspectiveCamera, object: THREE.Object3D, fitWidth = false): void {
+export function frameCamera(camera: THREE.PerspectiveCamera, object: THREE.Object3D, view: Pick<ModelView, "frontZ" | "orientation">, fitWidth = false): void {
   const box = new THREE.Box3().setFromObject(object);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
@@ -217,18 +218,23 @@ export function frameCamera(camera: THREE.PerspectiveCamera, object: THREE.Objec
   const vertical = THREE.MathUtils.degToRad(camera.fov / 2);
   const halfFov = fitWidth ? Math.min(vertical, Math.atan(Math.tan(vertical) * camera.aspect)) : vertical;
   const distance = radius / Math.sin(halfFov);
-  const direction = new THREE.Vector3(0.7, 0.45, 1).normalize();
+  const axes = presentationView(view.orientation ?? undefined, view.frontZ);
+  const direction = new THREE.Vector3().fromArray(axes.camera).normalize();
 
   camera.position.copy(center).addScaledVector(direction, distance);
   camera.near = distance / 100;
   camera.far = distance * 10;
+  camera.up.fromArray(axes.up);
   camera.lookAt(center);
   camera.updateProjectionMatrix();
 }
 
-export function addLights(scene: THREE.Scene): void {
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x445066, 2));
+export function addLights(scene: THREE.Scene, view: Pick<ModelView, "frontZ" | "orientation">): void {
+  const axes = presentationView(view.orientation ?? undefined, view.frontZ);
+  const ambient = new THREE.HemisphereLight(0xffffff, 0x445066, 2);
+  ambient.position.fromArray(axes.up);
+  scene.add(ambient);
   const light = new THREE.DirectionalLight(0xffffff, 2.5);
-  light.position.set(1, 2, 1.5);
+  light.position.fromArray(axes.light);
   scene.add(light);
 }

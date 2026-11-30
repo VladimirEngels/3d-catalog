@@ -7,7 +7,9 @@ const GOOD_QUALITY = 80;
 const BAD_QUALITY = 50;
 
 function modelLink(id: number): string {
-  return `/pages/model.html?id=${id}`;
+  const params = new URLSearchParams({ id: String(id) });
+  if (location.search) params.set("catalog", location.search.slice(1));
+  return `/pages/model.html?${params}`;
 }
 
 function buildScore(quality: number | null): HTMLElement | null {
@@ -28,6 +30,30 @@ export interface TileSelection {
   toggle: (id: number) => void;
 }
 
+function selectionButton(item: CatalogItem, selection: TileSelection): HTMLElement {
+  const selectBox = h("button", {
+    class: "select-box",
+    "aria-pressed": String(selection.isSelected(item.id)),
+    "data-model-selection": String(item.id),
+    type: "button",
+    "aria-label": `Выбрать: ${item.name}`,
+    title: "Выбрать",
+  });
+  selectBox.addEventListener("click", (event) => {
+    event.preventDefault();
+    const focused = document.activeElement === selectBox;
+    selection.toggle(item.id);
+    if (focused) document.querySelector<HTMLElement>(`[data-model-selection="${item.id}"]`)?.focus({ preventScroll: true });
+  });
+  return selectBox;
+}
+
+export function privateModelBadge(visibility: CatalogItem["visibility"], withLabel = false): HTMLElement | null {
+  return visibility === "private" ? h("span", {
+    class: "model-private-badge", title: "Личная модель", "aria-label": "Личная модель",
+  }, icon("lock"), withLabel ? "Личная модель" : null) : null;
+}
+
 function buildPreview(
   teamId: number,
   item: CatalogItem,
@@ -37,20 +63,8 @@ function buildPreview(
     ? h("img", { src: previewUrl(teamId, item.id), alt: "", loading: "lazy" })
     : icon("box");
 
-  let selectBox: HTMLElement | null = null;
-  if (selection !== null) {
-    selectBox = h("button", {
-      class: "select-box",
-      type: "button",
-      "aria-label": `Выбрать: ${item.name}`,
-      title: "Выбрать",
-    });
-    selectBox.addEventListener("click", (event) => {
-      event.preventDefault();
-      selection.toggle(item.id);
-    });
-  }
-  return h("div", { class: "preview" }, content, selectBox, buildScore(item.quality));
+  return h("div", { class: "preview" }, content, selection ? selectionButton(item, selection) : null,
+    h("div", { class: "preview-badges" }, privateModelBadge(item.visibility), buildScore(item.quality)));
 }
 
 export function buildTile(
@@ -79,14 +93,15 @@ export function buildTile(
   );
 }
 
-export function buildTable(items: CatalogItem[]): HTMLElement {
+export function buildTable(items: CatalogItem[], selection: TileSelection): HTMLElement {
   const body = h("tbody");
   for (const item of items) {
     body.append(
       h(
         "tr",
         {},
-        h("td", {}, h("a", { href: modelLink(item.id) }, item.name)),
+        h("td", {}, h("div", { class: "catalog-table-name" }, selectionButton(item, selection),
+          h("a", { href: modelLink(item.id) }, item.name), privateModelBadge(item.visibility))),
         h("td", {}, h("span", { class: "badge" }, item.format)),
         h("td", {}, formatNumber(item.triangles)),
         h("td", {}, formatBytes(item.sizeBytes)),

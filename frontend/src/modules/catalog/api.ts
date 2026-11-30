@@ -3,7 +3,10 @@ import { request } from "@shared/api/http";
 export type ModelFormat = "OBJ" | "STL" | "PLY" | "GLTF" | "GLB";
 export type CatalogSort = "new" | "name" | "size" | "quality" | "triangles";
 
+export type ModelVisibility = "shared" | "private";
+
 export interface CatalogFilters {
+  visibility: ModelVisibility | "";
   query: string;
   formats: ModelFormat[];
   scope: "" | "source";
@@ -26,6 +29,7 @@ export interface CatalogFilters {
 }
 
 export interface CatalogItem {
+  visibility: ModelVisibility;
   id: number;
   name: string;
   authorName: string;
@@ -59,10 +63,13 @@ export interface ModelView {
   mainUrl: string;
   assets: { name: string; url: string }[];
   archive?: boolean;
+  frontZ?: number;
+  orientation?: string | null;
 }
 
 export function catalogParams(filters: CatalogFilters): URLSearchParams {
   const params = new URLSearchParams();
+  if (filters.visibility) params.set("visibility", filters.visibility);
   if (filters.sort !== "new") params.set("sort", filters.sort);
   if (filters.query.trim() !== "") params.set("q", filters.query.trim());
   if (filters.formats.length > 0) params.set("formats", filters.formats.join(","));
@@ -81,7 +88,7 @@ export function getModels(teamId: number, filters: CatalogFilters, page: number)
   return request("GET", `/teams/${teamId}/models?${params}`);
 }
 
-export function getModelView(teamId: number, modelId: number, versionId?: number): Promise<ModelView> {
+export function getModelView(teamId: number, modelId: number, versionId?: number): Promise<ModelView & { versionId: number; frontZ: number }> {
   const version = versionId === undefined ? "" : `?version=${versionId}`;
   return request("GET", `/teams/${teamId}/models/${modelId}/view${version}`);
 }
@@ -111,8 +118,8 @@ export function createCollection(
   return request("POST", `/teams/${teamId}/collections`, { name, visibility });
 }
 
-export function setCollectionVisibility(teamId: number, id: number, visibility: CollectionVisibility): Promise<void> {
-  return request("PATCH", `/teams/${teamId}/collections/${id}`, { visibility });
+export function setCollectionVisibility(teamId: number, id: number, visibility: CollectionVisibility, removePrivateModels = false): Promise<void> {
+  return request("PATCH", `/teams/${teamId}/collections/${id}`, { visibility, removePrivateModels });
 }
 
 export function renameCollection(
@@ -147,9 +154,12 @@ export function previewUrl(teamId: number, modelId: number): string {
   return `/api/teams/${teamId}/models/${modelId}/preview`;
 }
 
-export function savePreview(teamId: number, modelId: number, image: Blob): Promise<void> {
+export function savePreview(teamId: number, modelId: number, image: Blob, versionId: number, expectedFrontZ: number, frontZ: number): Promise<void> {
   const form = new FormData();
   form.append("preview", image, "preview.png");
+  form.append("versionId", String(versionId));
+  form.append("expectedFrontZ", String(expectedFrontZ));
+  form.append("frontZ", String(frontZ));
   return request("POST", `/teams/${teamId}/models/${modelId}/preview`, form);
 }
 
@@ -176,6 +186,8 @@ export interface ModelTexture {
 export interface ModelVersion {
   id: number;
   number: number;
+  frontZ: number;
+  orientation: string | null;
   comment: string | null;
   triangles: number;
   sizeBytes: number;
@@ -183,6 +195,8 @@ export interface ModelVersion {
 }
 
 export interface ModelCard {
+  visibility: ModelVisibility;
+  canChangeVisibility: boolean;
   id: number;
   name: string;
   description: string | null;
@@ -217,8 +231,9 @@ export function getModel(teamId: number, modelId: number): Promise<ModelCard> {
 export function updateModel(
   teamId: number,
   modelId: number,
-  changes: { name: string; description: string; tags: string[]; collectionIds?: number[] },
-): Promise<Pick<ModelCard, "name" | "description" | "tags" | "collections">> {
+  changes: { name: string; description: string; tags: string[]; collectionIds?: number[];
+    visibility?: ModelVisibility; previousVisibility?: ModelVisibility; confirmVisibility?: boolean },
+): Promise<Pick<ModelCard, "name" | "description" | "tags" | "collections" | "visibility">> {
   return request("PATCH", `/teams/${teamId}/models/${modelId}`, changes);
 }
 

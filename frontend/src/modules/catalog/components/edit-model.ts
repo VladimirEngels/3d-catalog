@@ -3,13 +3,15 @@ import { recommendTags } from "@modules/upload/components/tag-rules";
 import { buildUploadCollections } from "@modules/upload/components/upload-collections";
 import { buildUploadTags } from "@modules/upload/components/upload-tags";
 import "@modules/upload/upload.css";
+import { confirmAction } from "@shared/ui/dialog";
+import { modelVisibility } from "./model-visibility";
 import { h } from "@shared/ui/dom";
 import { createInput, errorText, field } from "@shared/ui/form";
 import { icon } from "@shared/ui/icons";
 import { updateModel, type ModelCard } from "../api";
 import "./edit-model.css";
 
-type Metadata = Pick<ModelCard, "name" | "description" | "tags" | "collections">;
+type Metadata = Pick<ModelCard, "name" | "description" | "tags" | "collections" | "visibility">;
 
 export function openEditDialog(teamId: number, model: ModelCard, onSaved: (metadata: Metadata) => void): void {
   const opener = document.activeElement as HTMLElement | null;
@@ -22,13 +24,14 @@ export function openEditDialog(teamId: number, model: ModelCard, onSaved: (metad
   const error = h("p", { class: "edit-error", role: "alert" });
   const tags = buildUploadTags(sync, model.tags);
   tags.input.placeholder = "Добавить тег...";
-  const collections = buildUploadCollections(teamId, sync, model.collections);
+  const collections = buildUploadCollections(teamId, sync, model.collections, model.visibility);
+  const visibility = modelVisibility(model.visibility, model.canChangeVisibility, collections.setVisibility);
   const nameError = h("p", { class: "edit-error", id: "edit-name-error" });
   name.setAttribute("aria-describedby", nameError.id);
   const content = h("div", { class: "edit-content" },
     h("div", {}, field("Название", name), nameError),
     h("label", { class: "field" }, h("span", {}, "Описание", h("small", {}, "Необязательно")), description),
-    tags.element, collections.element, error);
+    tags.element, visibility.element, collections.element, error);
   const footer = h("footer", { class: "edit-footer" }, cancel, save);
   const form = h("form", { class: "edit-form" }, content, footer) as HTMLFormElement;
   const keep = h("button", { class: "btn primary", type: "button" }, "Продолжить редактирование");
@@ -54,7 +57,7 @@ export function openEditDialog(teamId: number, model: ModelCard, onSaved: (metad
 
   function dirty(): boolean {
     return name.value.trim() !== model.name || description.value.trim() !== (model.description ?? "") ||
-      [...tags.tags].sort().join("\n") !== initialTags || Boolean(tags.input.value.trim()) || collectionChanged();
+      [...tags.tags].sort().join("\n") !== initialTags || Boolean(tags.input.value.trim()) || collectionChanged() || visibility.value !== model.visibility;
   }
   function sync(): void {
     const validName = Boolean(name.value.trim());
@@ -133,8 +136,20 @@ export function openEditDialog(teamId: number, model: ModelCard, onSaved: (metad
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (saving || closing || !name.value.trim() || !tags.flush() || !dirty()) return;
+    const changed = visibility.value !== model.visibility;
+    if (changed) {
+      const personal = visibility.value === "private";
+      const confirmed = await confirmAction(personal ? "Сделать модель личной?" : "Сделать модель общей?",
+        personal ? "Другие участники потеряют доступ к модели, её версиям и результатам. Модель будет исключена из несовместимых коллекций."
+          : "Участники команды получат доступ к модели, её версиям и результатам.",
+        personal ? "Сделать личной" : "Сделать общей");
+      if (!confirmed) return;
+    }
     const changes = { name: name.value.trim(), description: description.value, tags: [...tags.tags],
-      collectionIds: collectionChanged() ? [...collections.ids] : undefined };
+      collectionIds: collectionChanged() ? [...collections.ids] : undefined,
+      visibility: changed ? visibility.value : undefined,
+      previousVisibility: changed ? model.visibility : undefined,
+      confirmVisibility: changed };
     saving = true;
     content.inert = true;
     save.textContent = "Сохраняем…";

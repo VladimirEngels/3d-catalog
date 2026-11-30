@@ -1,12 +1,14 @@
 import { getCollections, openCreateCollectionDialog } from "@modules/catalog/index";
-import type { Collection } from "@modules/catalog/api";
+import type { Collection, ModelVisibility } from "@modules/catalog/api";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { icon } from "@shared/ui/icons";
 
 const plural = new Intl.PluralRules("ru");
-export function buildUploadCollections(teamId: number, onChange: () => void, initial?: Pick<Collection, "id" | "name" | "visibility">[]) {
+export function buildUploadCollections(teamId: number, onChange: () => void, initial?: Pick<Collection, "id" | "name" | "visibility">[], visibility: ModelVisibility = "shared") {
   let collections: Pick<Collection, "id" | "name" | "visibility">[] = initial ?? [];
+  let available: Collection[] = [];
+  let loaded = false;
   const ids = new Set(initial?.map(({ id }) => id));
   const chips = h("div", { class: "upload-chips edit-collection-chips" });
   const label = h("span", { class: "upload-collection-name" }, "Без коллекции");
@@ -17,6 +19,7 @@ export function buildUploadCollections(teamId: number, onChange: () => void, ini
     "aria-label": "Доступные коллекции" });
   const privateNote = h("p", { class: "muted upload-collection-note", hidden: "" },
     "Коллекция доступна только вам. Видимость самой модели в каталоге не изменяется.");
+  const notice = h("p", { role: "status", class: "muted upload-collection-note" });
   const error = h("p", { role: "status", class: "upload-inline-error" });
   const none = h("button", { class: "upload-collection-option", type: "button" }, "Без коллекции");
   const create = h("button", { class: "upload-collection-option upload-collection-create", type: "button" }, icon("plus"), "Создать коллекцию");
@@ -49,39 +52,55 @@ export function buildUploadCollections(teamId: number, onChange: () => void, ini
   });
   create.addEventListener("click", () => {
     menu.hidePopover();
-    openCreateCollectionDialog(teamId, true, "private", (_visibility, id) => void load(id));
+    openCreateCollectionDialog(teamId, visibility !== "private", "private", (_visibility, id) => void load(id));
   });
+  function renderOptions(): void {
+    const filtered = available.filter((collection) => visibility === "shared" || collection.visibility === "private");
+    if (loaded) collections = filtered;
+    checkboxes.clear();
+    menu.replaceChildren(none);
+    for (const [visibility, title, symbol] of [["shared", "Общие", "users"], ["private", "Личные", "lock"]] as const) {
+      const items = filtered.filter((collection) => collection.visibility === visibility);
+      if (!items.length) continue;
+      const group = h("fieldset", {}, h("legend", {}, icon(symbol), title));
+      for (const item of items) {
+        const input = h("input", { type: "checkbox" }) as HTMLInputElement;
+        input.checked = ids.has(item.id);
+        checkboxes.set(item.id, input);
+        input.addEventListener("change", () => { if (input.checked) ids.add(item.id); else ids.delete(item.id); update(); });
+        const number = plural.select(item.modelCount);
+        const count = `${item.modelCount} ${number === "one" ? "модель" : number === "few" ? "модели" : "моделей"}`;
+        group.append(h("label", { class: "upload-collection-option" }, input,
+          h("span", { title: item.name }, item.name), h("small", {}, count)));
+      }
+      menu.append(group);
+    }
+    if (!initial) menu.append(create);
+    update();
+  }
+  function setVisibility(next: ModelVisibility): void {
+    visibility = next;
+    let removed = false;
+    if (next === "private") {
+      for (const collection of collections) {
+        if (collection.visibility === "shared") removed = ids.delete(collection.id) || removed;
+      }
+    }
+    notice.textContent = removed ? "Общие коллекции исключены из выбора." : "";
+    renderOptions();
+  }
   async function load(newId?: number): Promise<void> {
     try {
-      const available = (await getCollections(teamId)).filter((collection) => collection.canManage);
-      collections = available;
+      available = (await getCollections(teamId)).filter((collection) => collection.canManage);
+      loaded = true;
       if (newId !== undefined) ids.add(newId);
       if (initial && [...ids].some((id) => !available.some((collection) => collection.id === id))) {
         error.textContent = "Список коллекций изменился. Откройте окно редактирования заново.";
         return;
       }
-      for (const id of ids) if (!collections.some((collection) => collection.id === id)) ids.delete(id);
-      checkboxes.clear();
-      menu.replaceChildren(none);
-      for (const [visibility, title, symbol] of [["shared", "Общие", "users"], ["private", "Личные", "lock"]] as const) {
-        const items = available.filter((collection) => collection.visibility === visibility);
-        if (!items.length) continue;
-        const group = h("fieldset", {}, h("legend", {}, icon(symbol), title));
-        for (const item of items) {
-          const input = h("input", { type: "checkbox" }) as HTMLInputElement;
-          input.checked = ids.has(item.id);
-          checkboxes.set(item.id, input);
-          input.addEventListener("change", () => { if (input.checked) ids.add(item.id); else ids.delete(item.id); update(); });
-          const number = plural.select(item.modelCount);
-          const count = `${item.modelCount} ${number === "one" ? "модель" : number === "few" ? "модели" : "моделей"}`;
-          group.append(h("label", { class: "upload-collection-option" }, input,
-            h("span", { title: item.name }, item.name), h("small", {}, count)));
-        }
-        menu.append(group);
-      }
-      if (!initial) menu.append(create);
+      for (const id of ids) if (!available.some((collection) => collection.id === id)) ids.delete(id);
       error.textContent = "";
-      update();
+      renderOptions();
       if (newId !== undefined) button.focus();
     } catch (cause) {
       error.textContent = errorText(cause);
@@ -91,7 +110,7 @@ export function buildUploadCollections(teamId: number, onChange: () => void, ini
     }
   }
   menu.append(...(initial ? [h("p", { class: "muted" }, "Загружаем коллекции…")] : [none, create]));
-  return { ids, load, update, element: h("section", {},
+  return { ids, load, update, setVisibility, element: h("section", {},
     h("label", { class: "upload-field-title", for: button.id }, "Коллекции", h("small", {}, "Необязательно")),
-    initial ? chips : null, button, menu, privateNote, error) };
+    initial ? chips : null, button, menu, privateNote, notice, error) };
 }

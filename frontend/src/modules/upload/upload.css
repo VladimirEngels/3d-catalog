@@ -236,3 +236,7 @@
 @media (prefers-reduced-motion: reduce) {
   .upload-workspace *, .upload-workspace *::before { animation: none !important; transition: none !important; }
 }
+
+.model-visibility-control { display: flex; margin-top: .35rem; }
+.model-visibility-control button { flex: 1; display: flex; justify-content: center; align-items: center; gap: .35rem; width: auto; }
+.model-visibility-control button .icon { width: .9rem; height: .9rem; }
