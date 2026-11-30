@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { findVersion } from "./model-repository";
 import { extname } from "node:path";
 import { AppError } from "../../errors";
+import { readCalendarPeriod } from "../../calendar-period";
 import { db } from "../../db";
 import { requireAuth } from "../../middleware/auth";
 import { requireTeamRole } from "../../middleware/team-access";
@@ -20,7 +21,7 @@ const IMAGE_TYPES: Record<string, string> = {
 
 const PAGE_SIZE = 48;
 const FORMATS = ["OBJ", "STL", "PLY", "GLTF", "GLB"];
-const SORTS = ["new", "name", "size", "quality"];
+const SORTS = ["new", "name", "size", "quality", "triangles"];
 
 function readNumber(value: unknown): number | null {
   const text = readText(value);
@@ -31,24 +32,49 @@ function readNumber(value: unknown): number | null {
   return number <= 2147483647 ? number : null;
 }
 
-function readFilters(req: Request): CatalogFilters {
+function readFilters(req: Request, userId: number): CatalogFilters {
   const { query } = req;
   const days = readNumber(query.days);
   const page = readNumber(query.page) ?? 0;
   const sort = readText(query.sort);
   const quality = readText(query.quality);
+  const presence = (value: unknown) => value === "1" ? true : value === "0" ? false : null;
+  function score(value: unknown): number | null {
+    if (value === undefined || value === "") return null;
+    const text = readText(value);
+    if (!/^\d{1,3}(\.\d{1,2})?$/.test(text) || Number(text) > 100) {
+      throw new AppError(400, "Укажите оценку от 0 до 100");
+    }
+    return Number(text);
+  }
+  const minQuality = score(query.minQuality);
+  const maxQuality = score(query.maxQuality);
+  const minTriangles = readNumber(query.minTriangles);
+  const maxTriangles = readNumber(query.maxTriangles);
+  if ((minQuality !== null && maxQuality !== null && minQuality > maxQuality) ||
+      (minTriangles !== null && maxTriangles !== null && minTriangles > maxTriangles)) {
+    throw new AppError(400, "Нижняя граница превышает верхнюю");
+  }
+  const tags = [...new Set((Array.isArray(query.tag) ? query.tag : [query.tag])
+    .map((tag) => readText(tag).trim().toLowerCase()).filter((tag) => tag && tag.length <= 50))];
 
   return {
     query: readText(query.q).trim().slice(0, 200),
     formats: readText(query.formats)
       .split(",")
       .filter((format) => FORMATS.includes(format)),
-    hasSkeleton: query.skeleton === "1",
-    hasTextures: query.textures === "1",
-    minTriangles: readNumber(query.minTriangles),
-    maxTriangles: readNumber(query.maxTriangles),
-    quality: quality === "good" || quality === "review" ? quality : null,
-    authorId: readNumber(query.author),
+    sourceOnly: query.scope === "source",
+    hasSkeleton: presence(query.skeleton),
+    hasTextures: presence(query.textures),
+    minTriangles,
+    maxTriangles,
+    quality: quality === "good" || quality === "review" || quality === "scored" || quality === "unscored" ? quality : null,
+    minQuality,
+    maxQuality,
+    tags: tags.slice(0, 100),
+    anyTag: query.tagMode === "any",
+    period: readCalendarPeriod(query),
+    authorId: query.author === "me" ? userId : readNumber(query.author),
     collectionId: readNumber(query.collection),
     days: days !== null && days <= 36500 ? days : null,
     sort: SORTS.includes(sort) ? (sort as CatalogFilters["sort"]) : "new",
@@ -63,7 +89,7 @@ catalogRouter.get(
   requireTeamRole("viewer"),
   async (req, res) => {
     const teamId = res.locals.team.id;
-    const filters = readFilters(req);
+    const filters = readFilters(req, res.locals.user.id);
     if (filters.collectionId !== null) {
       res.set("Cache-Control", "private, no-store");
       const collection = await db.query(
@@ -98,6 +124,7 @@ catalogRouter.get(
         withTextures: Number(facets.totals.with_textures),
         formats: Object.fromEntries(facets.formats.map((row) => [row.format, Number(row.count)])),
         authors: facets.authors,
+        tags: facets.tags,
       },
     });
   },

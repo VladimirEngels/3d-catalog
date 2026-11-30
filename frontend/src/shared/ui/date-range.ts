@@ -165,6 +165,6 @@ export function dateRangePicker(options: {
   panel.addEventListener("beforetoggle", (event) => {
     if (event.newState === "open") fill(value);
   });
-  anchorPopover(trigger, panel, options.side);
-  return { trigger, set };
+  const dispose = anchorPopover(trigger, panel, options.side);
+  return { trigger, set, dispose };
 }

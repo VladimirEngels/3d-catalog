@@ -1,4 +1,4 @@
-export function anchorPopover(trigger: HTMLElement, panel: HTMLElement, side: "left" | "below" = "below"): void {
+export function anchorPopover(trigger: HTMLElement, panel: HTMLElement, side: "left" | "below" = "below"): () => void {
   panel.setAttribute("popover", "auto");
   panel.classList.add("anchored-popover");
   trigger.setAttribute("aria-expanded", "false");
@@ -36,4 +36,9 @@ export function anchorPopover(trigger: HTMLElement, panel: HTMLElement, side: "l
       window.removeEventListener("scroll", position, true);
     }
   });
+  return () => {
+    window.removeEventListener("resize", position);
+    window.removeEventListener("scroll", position, true);
+    panel.remove();
+  };
 }

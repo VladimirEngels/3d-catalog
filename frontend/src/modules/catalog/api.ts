@@ -1,16 +1,24 @@
 import { request } from "@shared/api/http";
 
 export type ModelFormat = "OBJ" | "STL" | "PLY" | "GLTF" | "GLB";
-export type CatalogSort = "new" | "name" | "size" | "quality";
+export type CatalogSort = "new" | "name" | "size" | "quality" | "triangles";
 
 export interface CatalogFilters {
   query: string;
   formats: ModelFormat[];
-  skeleton: boolean;
-  textures: boolean;
+  scope: "" | "source";
+  skeleton: "" | "1" | "0";
+  textures: "" | "1" | "0";
   minTriangles: string;
   maxTriangles: string;
-  quality: "" | "good" | "review";
+  quality: "" | "good" | "review" | "scored" | "unscored";
+  minQuality: string;
+  maxQuality: string;
+  from: string;
+  to: string;
+  tz: string;
+  tags: string[];
+  tagMode: "" | "any";
   author: string;
   collection: string;
   days: string;
@@ -42,6 +50,7 @@ export interface CatalogResponse {
     withTextures: number;
     formats: Partial<Record<ModelFormat, number>>;
     authors: { id: number; name: string }[];
+    tags: string[];
   };
 }
 
@@ -52,24 +61,23 @@ export interface ModelView {
   archive?: boolean;
 }
 
-export function getModels(
-  teamId: number,
-  filters: CatalogFilters,
-  page: number,
-): Promise<CatalogResponse> {
+export function catalogParams(filters: CatalogFilters): URLSearchParams {
   const params = new URLSearchParams();
-  params.set("sort", filters.sort);
-  params.set("page", String(page));
+  if (filters.sort !== "new") params.set("sort", filters.sort);
   if (filters.query.trim() !== "") params.set("q", filters.query.trim());
   if (filters.formats.length > 0) params.set("formats", filters.formats.join(","));
-  if (filters.skeleton) params.set("skeleton", "1");
-  if (filters.textures) params.set("textures", "1");
-  if (filters.minTriangles !== "") params.set("minTriangles", filters.minTriangles);
-  if (filters.maxTriangles !== "") params.set("maxTriangles", filters.maxTriangles);
-  if (filters.quality !== "") params.set("quality", filters.quality);
-  if (filters.author !== "") params.set("author", filters.author);
-  if (filters.collection !== "") params.set("collection", filters.collection);
-  if (filters.days !== "") params.set("days", filters.days);
+  for (const key of ["scope", "skeleton", "textures", "minTriangles", "maxTriangles",
+    "quality", "minQuality", "maxQuality", "from", "to", "author", "collection", "days", "tagMode"] as const) {
+    if (filters[key]) params.set(key, filters[key]);
+  }
+  if (filters.from || filters.to) params.set("tz", filters.tz);
+  for (const tag of filters.tags) params.append("tag", tag);
+  return params;
+}
+
+export function getModels(teamId: number, filters: CatalogFilters, page: number): Promise<CatalogResponse> {
+  const params = catalogParams(filters);
+  params.set("page", String(page));
   return request("GET", `/teams/${teamId}/models?${params}`);
 }
 

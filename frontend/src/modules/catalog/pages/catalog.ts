@@ -1,6 +1,7 @@
 import { openCreateTeamDialog, showInvitationList } from "@modules/accounts/index";
 import { openConvertDialog } from "@modules/conversion/index";
-import { can, getSession } from "@shared/session";
+import { can, getSession, rememberTeam } from "@shared/session";
+import { dateRangeLabel } from "@shared/ui/date-range";
 import { changeSetting, readSettings } from "@shared/settings";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
@@ -9,6 +10,7 @@ import { mountLayout } from "@shared/ui/layout";
 import {
   getCollections,
   getModels,
+  catalogParams,
   type CatalogFilters,
   type CatalogItem,
   type CatalogResponse,
@@ -17,10 +19,17 @@ import {
 } from "../api";
 import { openAddToCollectionDialog } from "../components/collection-dialogs";
 import { createAndSavePreview } from "../components/preview";
-import { buildFilters, FORMATS, PERIOD_LABELS, QUALITY_LABELS } from "../components/filters";
+import { buildFilters, FORMATS } from "../components/filters";
 import { buildTable, buildTile } from "../components/tile";
 import "../catalog.css";
+import "./catalog-inspector.css";
 
+const linkTeam = Number(new URLSearchParams(location.search).get("workspace"));
+const initialSession = await getSession();
+if (initialSession.teams.some(({ teamId }) => teamId === linkTeam) && initialSession.team?.teamId !== linkTeam) {
+  rememberTeam(linkTeam);
+  initialSession.team = initialSession.teams.find(({ teamId }) => teamId === linkTeam) ?? initialSession.team;
+}
 const main = await mountLayout("catalog");
 const session = await getSession();
 
@@ -28,16 +37,70 @@ function emptyFilters(): CatalogFilters {
   return {
     query: "",
     formats: [],
-    skeleton: false,
-    textures: false,
+    scope: "",
+    skeleton: "",
+    textures: "",
     minTriangles: "",
     maxTriangles: "",
     quality: "",
+    minQuality: "",
+    maxQuality: "",
+    from: "",
+    to: "",
+    tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    tags: [],
+    tagMode: "",
     author: "",
     collection: "",
     days: "",
     sort: "new",
   };
+}
+
+function readFilters(): CatalogFilters {
+  const params = new URLSearchParams(location.search);
+  const filters = emptyFilters();
+  const read = (key: string) => params.get(key) ?? "";
+  const pick = <T extends string>(key: string, values: readonly T[], initial: T): T =>
+    values.find((value) => value === read(key)) ?? initial;
+  const date = (key: string) => {
+    const text = read(key);
+    const parsed = new Date(text + "T00:00:00Z");
+    return /^\d{4}-\d{2}-\d{2}$/.test(text) && text >= "0100-01-01" &&
+      Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === text ? text : "";
+  };
+  const num = (key: string, pattern: RegExp, max: number) => {
+    const text = read(key);
+    return pattern.test(text) && Number(text) <= max ? text : "";
+  };
+  filters.query = read("q").slice(0, 200);
+  filters.formats = FORMATS.filter(({ value }) => read("formats").split(",").includes(value)).map(({ value }) => value);
+  filters.scope = pick("scope", ["", "source"], "");
+  filters.skeleton = pick("skeleton", ["", "1", "0"], "");
+  filters.textures = pick("textures", ["", "1", "0"], "");
+  filters.minTriangles = num("minTriangles", /^\d+$/, 2147483647);
+  filters.maxTriangles = num("maxTriangles", /^\d+$/, 2147483647);
+  if (filters.maxTriangles && Number(filters.minTriangles) > Number(filters.maxTriangles)) filters.maxTriangles = "";
+  filters.quality = pick("quality", ["", "good", "review", "scored", "unscored"], "");
+  if (filters.quality === "scored") {
+    filters.minQuality = num("minQuality", /^\d{1,3}(\.\d{1,2})?$/, 100);
+    filters.maxQuality = num("maxQuality", /^\d{1,3}(\.\d{1,2})?$/, 100);
+    if (filters.maxQuality && Number(filters.minQuality) > Number(filters.maxQuality)) filters.maxQuality = "";
+  }
+  filters.from = date("from");
+  filters.to = date("to");
+  if (filters.from && filters.to && filters.from > filters.to) filters.to = "";
+  if (read("tz")) {
+    try { filters.tz = new Intl.DateTimeFormat("ru", { timeZone: read("tz") }).resolvedOptions().timeZone; } catch {}
+  }
+  filters.author = read("author") === "me" ? "me" : num("author", /^\d+$/, 2147483647);
+  filters.collection = num("collection", /^\d+$/, 2147483647);
+  filters.days = filters.from || filters.to ? "" : num("days", /^\d+$/, 36500);
+  filters.tags = [...new Set(params.getAll("tag").map((tag) => tag.trim().toLowerCase())
+    .filter((tag) => tag && tag.length <= 50))].slice(0, 100);
+  filters.tagMode = filters.tags.length > 1 ? pick("tagMode", ["", "any"], "") : "";
+  filters.sort = pick("sort", ["new", "name", "size", "quality", "triangles"], "new");
+  return filters;
 }
 
 function showNoTeam(): void {
@@ -66,8 +129,7 @@ function showNoTeam(): void {
 
 function showCatalog(teamId: number): void {
   main.classList.add("catalog-main");
-  let filters = emptyFilters();
-  filters.collection = new URLSearchParams(location.search).get("collection") ?? "";
+  let filters = readFilters();
   let collections: Collection[] = [];
   const selected = new Set<number>();
   let items: CatalogItem[] = [];
@@ -76,6 +138,11 @@ function showCatalog(teamId: number): void {
   let viewMode = readSettings().catalogView;
   let requestNumber = 0;
   let panelIsStale = true;
+  let inspector: ReturnType<typeof buildFilters> | undefined;
+  const tiles = new Map<number, { key: string; node: HTMLElement }>();
+  let filterTimer: number | undefined;
+  const openGroups = new Set(["Формат файла", "Состав модели", "Геометрия", "Визуальная похожесть", "Дата добавления"]);
+  const panelKey = "catalogFiltersOpen";
 
   const countText = h("span", { class: "sub" });
   const chips = h("div", { class: "chips" });
@@ -86,16 +153,23 @@ function showCatalog(teamId: number): void {
     "button",
     {
       type: "button",
-      class: "btn mobile-filter-toggle",
+      class: "btn catalog-filter-toggle",
       "aria-expanded": "false",
       "aria-controls": "catalog-filters",
     },
-    "Фильтры",
+    icon("settings"), "Фильтры",
   );
-  filterToggle.addEventListener("click", () => {
-    const expanded = filtersHolder.classList.toggle("filters-open");
-    filterToggle.setAttribute("aria-expanded", String(expanded));
-  });
+  const toggleCount = h("span", { class: "filter-count" });
+  filterToggle.append(toggleCount);
+  function showPanel(open: boolean, remember = true): void {
+    filtersHolder.hidden = !open;
+    main.classList.toggle("inspector-open", open);
+    filterToggle.setAttribute("aria-expanded", String(open));
+    if (remember) localStorage.setItem(panelKey, String(open));
+  }
+  showPanel(localStorage.getItem(panelKey) === null ? matchMedia("(min-width: 1101px)").matches :
+    localStorage.getItem(panelKey) === "true", false);
+  filterToggle.addEventListener("click", () => showPanel(Boolean(filtersHolder.hidden)));
   const head = h("div", { class: "page-head" }, h("h1", {}, "Каталог"), countText);
   if (can(session, "upload")) {
     head.append(
@@ -117,13 +191,10 @@ function showCatalog(teamId: number): void {
     "aria-label": "Поиск моделей",
     placeholder: "Поиск моделей",
   }) as HTMLInputElement;
-  let searchTimer: number | undefined;
+  searchInput.value = filters.query;
   searchInput.addEventListener("input", () => {
-    clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => {
-      filters.query = searchInput.value;
-      reload();
-    }, 300);
+    filters.query = searchInput.value;
+    scheduleReload();
   });
 
   const sortSelect = h("select", { class: "sort-select", "aria-label": "Сортировка моделей" }) as HTMLSelectElement;
@@ -132,13 +203,15 @@ function showCatalog(teamId: number): void {
     ["name", "По названию"],
     ["size", "По размеру"],
     ["quality", "По оценке качества"],
+    ["triangles", "По треугольникам"],
   ];
   for (const [value, label] of sortOptions) {
     sortSelect.append(h("option", { value }, label));
   }
+  sortSelect.value = filters.sort;
   sortSelect.addEventListener("change", () => {
     filters.sort = sortSelect.value as CatalogSort;
-    reload();
+    void reload();
   });
 
   const gridButton = h(
@@ -192,12 +265,12 @@ function showCatalog(teamId: number): void {
   );
 
   function resetFilters(): void {
-    const sort = filters.sort;
+    const { sort, query } = filters;
     filters = emptyFilters();
     filters.sort = sort;
-    searchInput.value = "";
+    filters.query = query;
     panelIsStale = true;
-    reload();
+    void reload();
   }
 
   function buildChip(label: string, onRemove: () => void): HTMLElement {
@@ -209,7 +282,7 @@ function showCatalog(teamId: number): void {
     remove.addEventListener("click", () => {
       onRemove();
       panelIsStale = true;
-      reload();
+      void reload();
     });
     return h("span", { class: "chip" }, label, remove);
   }
@@ -224,36 +297,22 @@ function showCatalog(teamId: number): void {
         }),
       );
     }
-    if (filters.skeleton)
-      list.push(
-        buildChip("Есть скелет", () => {
-          filters.skeleton = false;
-        }),
-      );
-    if (filters.textures)
-      list.push(
-        buildChip("Есть текстуры", () => {
-          filters.textures = false;
-        }),
-      );
-    if (filters.minTriangles !== "")
-      list.push(
-        buildChip(`от ${filters.minTriangles} треуг.`, () => {
-          filters.minTriangles = "";
-        }),
-      );
-    if (filters.maxTriangles !== "")
-      list.push(
-        buildChip(`до ${filters.maxTriangles} треуг.`, () => {
-          filters.maxTriangles = "";
-        }),
-      );
-    if (filters.quality !== "")
-      list.push(
-        buildChip(QUALITY_LABELS[filters.quality], () => {
-          filters.quality = "";
-        }),
-      );
+    if (filters.scope) list.push(buildChip("Только исходники", () => { filters.scope = ""; }));
+    if (filters.skeleton) list.push(buildChip(filters.skeleton === "1" ? "Со скелетом" : "Без скелета", () => { filters.skeleton = ""; }));
+    if (filters.textures) list.push(buildChip(filters.textures === "1" ? "С текстурами" : "Без текстур", () => { filters.textures = ""; }));
+    const formatNumber = (value: string) => Number(value).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+    function range(from: string, to: string): string {
+      return from && to ? formatNumber(from) + "–" + formatNumber(to) :
+        from ? "от " + formatNumber(from) : "до " + formatNumber(to);
+    }
+    if (filters.minTriangles || filters.maxTriangles) list.push(buildChip(
+      range(filters.minTriangles, filters.maxTriangles) + " треуг.", () => { filters.minTriangles = filters.maxTriangles = ""; }));
+    if (filters.quality) {
+      const score = filters.quality === "scored" && (filters.minQuality || filters.maxQuality)
+        ? "SSIM " + range(filters.minQuality, filters.maxQuality) + "%" :
+        ({ scored: "С оценкой", unscored: "Без оценки", good: "SSIM от 80%", review: "SSIM ниже 80%" })[filters.quality];
+      list.push(buildChip(score, () => { filters.quality = filters.minQuality = filters.maxQuality = ""; }));
+    }
     if (filters.collection !== "") {
       const collection = collections.find((item) => String(item.id) === filters.collection);
       list.push(
@@ -265,17 +324,25 @@ function showCatalog(teamId: number): void {
     if (filters.author !== "") {
       const author = data.facets.authors.find((item) => String(item.id) === filters.author);
       list.push(
-        buildChip(author?.name ?? "Автор", () => {
+        buildChip(filters.author === "me" ? "Мои модели" : author?.name ?? "Загрузивший участник", () => {
           filters.author = "";
         }),
       );
     }
-    if (filters.days !== "")
-      list.push(
-        buildChip(PERIOD_LABELS[filters.days], () => {
-          filters.days = "";
-        }),
-      );
+    if (filters.from || filters.to || filters.days) list.push(buildChip(
+      filters.days ? `Последние ${filters.days} дней` : dateRangeLabel(filters),
+      () => { filters.from = filters.to = filters.days = ""; }));
+    for (const tag of filters.tags) list.push(buildChip("#" + tag, () => {
+      filters.tags = filters.tags.filter((name) => name !== tag);
+      if (filters.tags.length < 2) filters.tagMode = "";
+    }));
+    inspector?.updateCount(list.length);
+    toggleCount.textContent = list.length ? String(list.length) : "";
+    if (list.length) {
+      const clear = h("button", { class: "filter-reset", type: "button" }, "Очистить фильтры");
+      clear.addEventListener("click", resetFilters);
+      list.push(clear);
+    }
 
     chips.replaceChildren(...list);
     chips.hidden = list.length === 0;
@@ -299,15 +366,31 @@ function showCatalog(teamId: number): void {
         h(
           "div",
           { class: "empty-box" },
-          h("b", {}, "Ничего не найдено"),
-          "Измените условия поиска или сбросьте фильтры.",
+          h("b", {}, "Модели не найдены"),
+          "Попробуйте изменить параметры фильтрации.",
           h("div", {}, clear),
         ),
       );
     } else if (viewMode === "grid") {
-      results.replaceChildren(
-        h("div", { class: "grid" }, ...items.map((item) => buildTile(teamId, item, selection))),
-      );
+      let grid = results.querySelector<HTMLElement>(":scope > .grid");
+      if (!grid) {
+        grid = h("div", { class: "grid" });
+        results.replaceChildren(grid);
+      }
+      const current = new Set(items.map(({ id }) => id));
+      for (const id of tiles.keys()) if (!current.has(id)) tiles.delete(id);
+      const nodes = items.map((item) => {
+        const key = JSON.stringify([item, selected.has(item.id)]);
+        const tile = tiles.get(item.id);
+        if (tile?.key === key) return tile.node;
+        const node = buildTile(teamId, item, selection);
+        tiles.set(item.id, { key, node });
+        return node;
+      });
+      nodes.forEach((node, index) => {
+        if (grid.children[index] !== node) grid.insertBefore(node, grid.children[index] ?? null);
+      });
+      while (grid.children.length > nodes.length) grid.lastElementChild?.remove();
     } else {
       results.replaceChildren(buildTable(items));
     }
@@ -396,9 +479,11 @@ function showCatalog(teamId: number): void {
         ? `моделей: ${data.teamTotal}`
         : `найдено ${data.found} из ${data.teamTotal}`;
     if (panelIsStale) {
-      const panel = buildFilters(filters, data, reload, resetFilters);
-      panel.id = "catalog-filters";
-      filtersHolder.replaceChildren(panel);
+      inspector?.dispose();
+      inspector = buildFilters(filters, data, scheduleReload, resetFilters, () => {
+        showPanel(false); filterToggle.focus();
+      }, openGroups);
+      filtersHolder.replaceChildren(inspector.element);
       panelIsStale = false;
     }
     renderChips(data);
@@ -406,21 +491,35 @@ function showCatalog(teamId: number): void {
   }
 
   function showError(error: unknown): void {
+    const retry = h("button", { class: "btn", type: "button" }, "Повторить");
+    retry.addEventListener("click", () => void reload());
     results.replaceChildren(
       h(
         "div",
         { class: "empty-box" },
         h("b", {}, "Не удалось загрузить каталог"),
         errorText(error),
+        h("div", {}, retry),
       ),
     );
     footer.replaceChildren();
   }
 
+  function scheduleReload(): void {
+    requestNumber++;
+    clearTimeout(filterTimer);
+    if (lastData) renderChips(lastData);
+    filterTimer = window.setTimeout(() => void reload(), 260);
+  }
+
   async function reload(): Promise<void> {
+    clearTimeout(filterTimer);
     requestNumber++;
     const thisRequest = requestNumber;
     page = 0;
+    const params = catalogParams(filters);
+    if (linkTeam === teamId) params.set("workspace", String(teamId));
+    history.replaceState(history.state, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
     results.classList.add("is-loading");
     try {
       const data = await getModels(teamId, filters, 0);
@@ -431,9 +530,10 @@ function showCatalog(teamId: number): void {
       render(data);
       createMissingPreviews();
     } catch (error) {
-      showError(error);
+      if (thisRequest === requestNumber) showError(error);
+    } finally {
+      if (thisRequest === requestNumber) results.classList.remove("is-loading");
     }
-    results.classList.remove("is-loading");
   }
 
   let previewsInProgress = false;
@@ -463,7 +563,7 @@ function showCatalog(teamId: number): void {
       items = [...items, ...data.items];
       render(data);
     } catch (error) {
-      showError(error);
+      if (thisRequest === requestNumber) showError(error);
     }
   }
 

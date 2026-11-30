@@ -1,18 +1,25 @@
 import { db } from "../../db";
 import type { PoolClient } from "pg";
+import { calendarWhere, type readCalendarPeriod } from "../../calendar-period";
 
 export interface CatalogFilters {
   query: string;
   formats: string[];
-  hasSkeleton: boolean;
-  hasTextures: boolean;
+  sourceOnly: boolean;
+  hasSkeleton: boolean | null;
+  hasTextures: boolean | null;
   minTriangles: number | null;
   maxTriangles: number | null;
-  quality: "good" | "review" | null;
+  quality: "good" | "review" | "scored" | "unscored" | null;
+  minQuality: number | null;
+  maxQuality: number | null;
+  tags: string[];
+  anyTag: boolean;
+  period: ReturnType<typeof readCalendarPeriod>;
   authorId: number | null;
   collectionId: number | null;
   days: number | null;
-  sort: "new" | "name" | "size" | "quality";
+  sort: "new" | "name" | "size" | "quality" | "triangles";
   limit: number;
   offset: number;
 }
@@ -58,6 +65,7 @@ const SORTS: Record<CatalogFilters["sort"], string> = {
   name: "m.name, m.id",
   size: `${SIZE} DESC, m.id DESC`,
   quality: `${QUALITY} DESC NULLS LAST, m.id DESC`,
+  triangles: "v.triangles_count DESC, m.id DESC",
 };
 
 function escapeLike(text: string): string {
@@ -83,18 +91,25 @@ export async function listModels(teamId: number, filters: CatalogFilters, userId
   }
   if (filters.formats.length > 0) {
     const formats = param(filters.formats);
+    const technical = filters.hasSkeleton !== null || filters.hasTextures !== null ||
+      filters.minTriangles !== null || filters.maxTriangles !== null || filters.quality !== null ||
+      filters.minQuality !== null || filters.maxQuality !== null;
+    const matchingVersion = technical ? " AND mv.id = v.id" : "";
     conditions.push(
-      `(EXISTS (SELECT 1 FROM files f WHERE f.version_id = v.id AND f.format = ANY(${formats}))
-        OR EXISTS (
-          SELECT 1 FROM conversion_jobs j JOIN files f ON f.job_id = j.id
-          WHERE j.version_id = v.id AND f.format = ANY(${formats})))`,
+      `EXISTS (
+        SELECT 1 FROM model_versions mv JOIN files f ON f.version_id = mv.id
+        WHERE mv.model_id = m.id AND f.format = ANY(${formats})${matchingVersion}
+        ${filters.sourceOnly ? "" : `UNION ALL
+          SELECT 1 FROM model_versions mv JOIN conversion_jobs j ON j.version_id = mv.id
+          JOIN files f ON f.job_id = j.id
+          WHERE mv.model_id = m.id AND j.status = 'done' AND f.format = ANY(${formats})${matchingVersion}`})`,
     );
   }
-  if (filters.hasSkeleton) {
-    conditions.push("v.has_skeleton = true");
+  if (filters.hasSkeleton !== null) {
+    conditions.push(`v.has_skeleton = ${param(filters.hasSkeleton)}`);
   }
-  if (filters.hasTextures) {
-    conditions.push("EXISTS (SELECT 1 FROM textures t WHERE t.version_id = v.id)");
+  if (filters.hasTextures !== null) {
+    conditions.push(`${filters.hasTextures ? "" : "NOT "}EXISTS (SELECT 1 FROM textures t WHERE t.version_id = v.id)`);
   }
   if (filters.minTriangles !== null) {
     conditions.push(`v.triangles_count >= ${param(filters.minTriangles)}`);
@@ -106,7 +121,21 @@ export async function listModels(teamId: number, filters: CatalogFilters, userId
     conditions.push(`${QUALITY} >= 80`);
   } else if (filters.quality === "review") {
     conditions.push(`${QUALITY} < 80`);
+  } else if (filters.quality === "scored") {
+    conditions.push(`${QUALITY} IS NOT NULL`);
+  } else if (filters.quality === "unscored") {
+    conditions.push(`${QUALITY} IS NULL`);
   }
+  if (filters.quality !== "unscored") {
+    if (filters.minQuality !== null) conditions.push(`${QUALITY} >= ${param(filters.minQuality)}`);
+    if (filters.maxQuality !== null) conditions.push(`${QUALITY} <= ${param(filters.maxQuality)}`);
+  }
+  if (filters.tags.length) {
+    const count = filters.anyTag ? 1 : filters.tags.length;
+    conditions.push(`(SELECT count(*) FROM model_tags mt JOIN tags t ON t.id = mt.tag_id
+      WHERE mt.model_id = m.id AND t.team_id = m.team_id AND t.name = ANY(${param(filters.tags)})) >= ${param(count)}`);
+  }
+  conditions.push(...calendarWhere("m.created_at", filters.period, param));
   if (filters.authorId !== null) {
     conditions.push(`m.author_id = ${param(filters.authorId)}`);
   }
@@ -171,13 +200,18 @@ export async function getFacets(teamId: number) {
     [teamId],
   );
   const authors = await db.query<{ id: number; name: string }>(
-    `SELECT DISTINCT u.id, u.name
-     FROM models m JOIN users u ON u.id = m.author_id
-     WHERE m.team_id = $1
-     ORDER BY u.name`,
+    `SELECT u.id, u.name FROM users u
+     WHERE EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = $1 AND tm.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM models m WHERE m.team_id = $1 AND m.author_id = u.id)
+     ORDER BY u.name, u.id`,
     [teamId],
   );
-  return { totals: totals.rows[0], formats: formats.rows, authors: authors.rows };
+  const tags = await db.query<{ name: string }>(
+    `SELECT t.name FROM tags t WHERE t.team_id = $1 AND EXISTS (
+      SELECT 1 FROM model_tags mt JOIN models m ON m.id = mt.model_id
+      WHERE mt.tag_id = t.id AND m.team_id = $1) ORDER BY t.name`, [teamId],
+  );
+  return { totals: totals.rows[0], formats: formats.rows, authors: authors.rows, tags: tags.rows.map(({ name }) => name) };
 }
 
 export interface StoredFileRow {
