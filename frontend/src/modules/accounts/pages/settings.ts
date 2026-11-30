@@ -1,235 +1,162 @@
 import { getSession } from "@shared/session";
-import {
-  changeSetting,
-  readSettings,
-  resetSettings,
-  type Colors,
-  type SiteSettings,
-} from "@shared/settings";
+import { readSettings, type Colors, type SiteSettings } from "@shared/settings";
+import { segments } from "@shared/ui/compact-controls";
 import { h } from "@shared/ui/dom";
-import { mountLayout, pageHead } from "@shared/ui/layout";
-import "../accounts.css";
+import { icon, type IconName } from "@shared/ui/icons";
+import { mountLayout } from "@shared/ui/layout";
+import { settingsColor } from "../components/settings-color";
+import "../settings.css";
 
 const session = await getSession();
 const main = await mountLayout("", session.user.isAdmin ? "admin" : "team");
+const status = h("p", { class: "settings-status", role: "status" });
+let current = readSettings();
+const refresh: (() => void)[] = [];
 
-interface Choice<T> {
-  value: T;
-  label: string;
-  note?: string;
+function persist<K extends keyof SiteSettings>(key: K, value: SiteSettings[K]): void {
+  current = { ...current, [key]: value };
+  const saved = window.siteSettings.save(current);
+  status.textContent = saved ? "" : "Браузер не сохранил настройки. Изменения действуют до перезагрузки.";
+  refresh.forEach((sync) => sync());
 }
 
-function buildChoices<K extends keyof SiteSettings>(
-  name: K,
-  title: string,
-  hint: string,
-  choices: Choice<SiteSettings[K]>[],
-): HTMLElement {
-  const labels: HTMLElement[] = [];
-
-  const options = choices.map((choice) => {
-    const input = h("input", {
-      type: "radio",
-      name,
-      value: String(choice.value),
-    }) as HTMLInputElement;
-    input.checked = readSettings()[name] === choice.value;
-
-    const label = h(
-      "label",
-      { class: input.checked ? "choice on" : "choice" },
-      input,
-      h("span", {}, choice.label, choice.note ? h("small", {}, choice.note) : null),
-    );
-    labels.push(label);
-
-    input.addEventListener("change", () => {
-      changeSetting(name, choice.value);
-      for (const item of labels) {
-        item.classList.toggle("on", item === label);
-      }
-    });
-    return label;
+function section(title: string, glyph: IconName, ...content: HTMLElement[]): HTMLElement {
+  return h("section", { class: "settings-card" }, h("h2", {}, icon(glyph), title), ...content);
+}
+function row(label: string, control: HTMLElement): HTMLElement {
+  return h("div", { class: "settings-row" }, h("span", {}, label), control);
+}
+function select<K extends "scale" | "motion">(key: K, label: string, choices: [SiteSettings[K], string][]) {
+  const input = h("select", { "aria-label": label }, ...choices.map(([value, text]) =>
+    h("option", { value: String(value) }, text))) as HTMLSelectElement;
+  input.addEventListener("change", () => {
+    const choice = choices.find(([value]) => String(value) === input.value);
+    if (choice) persist(key, choice[0]);
   });
-
-  return h(
-    "fieldset",
-    { class: "setting" },
-    h("legend", {}, title),
-    h("div", { class: "hint" }, hint),
-    h("div", { class: "choices" }, ...options),
-  );
+  refresh.push(() => { input.value = String(current[key]); });
+  return h("div", { class: "settings-select" }, input, icon("down"));
 }
 
-const paletteNames: Record<string, string> = {
-  default: "По умолчанию",
-  ocean: "Море",
-  graphite: "Графит",
-  plum: "Слива",
-  rust: "Ржавчина",
-};
-
-function buildPalette(): HTMLElement {
-  const labels: HTMLElement[] = [];
-  const custom = { ...readSettings().customColors };
-
-  const pickers = h("div", { class: "color-pickers" });
-
-  const fields: [keyof Colors, string][] = [
-    ["menu", "Меню"],
-    ["accent", "Акцент (кнопки, ссылки)"],
-    ["highlight", "Выбранный пункт и тёмная тема"],
-  ];
-  fields.forEach(([key, title]) => {
-    const input = h("input", { type: "color", value: custom[key] }) as HTMLInputElement;
-    input.addEventListener("input", () => {
-      custom[key] = input.value;
-      changeSetting("customColors", { ...custom });
-      updateSwatches();
-    });
-    pickers.append(h("label", { class: "color-field" }, input, h("span", {}, title)));
+function picks<K extends "theme" | "palette" | "tiles">(
+  key: K, label: string, entries: {value: SiteSettings[K]; label: string; art: HTMLElement | SVGSVGElement}[],
+) {
+  const buttons = entries.map((item) => {
+    const button = h("button", { type: "button", "aria-pressed": "false" }, item.art,
+      h("span", {}, item.label), h("span", { class: "settings-tick", "aria-hidden": "true" }, "✓"));
+    button.addEventListener("click", () => persist(key, item.value));
+    return button;
   });
+  refresh.push(() => buttons.forEach((button, index) =>
+    button.setAttribute("aria-pressed", String(current[key] === entries[index].value))));
+  return h("div", { class: "settings-picks settings-" + key, role: "group", "aria-label": label }, ...buttons);
+}
 
-  const variants = [
-    ...Object.keys(window.siteSettings.palettes).map((name) => ({
-      name,
-      label: paletteNames[name] ?? name,
-    })),
-    { name: "custom", label: "Свои" },
-  ];
-  const marks = new Map<string, HTMLElement>();
-  function updateSwatches(): void {
+const themes = picks("theme", "Тема интерфейса", [
+  { value: "light", label: "Светлая", art: icon("sun") },
+  { value: "dark", label: "Тёмная", art: icon("moon") },
+  { value: "system", label: "Системная", art: icon("monitor") },
+]);
+const palettes = [
+  ["default", "По умолчанию"], ["ocean", "Море"], ["graphite", "Графит"],
+  ["plum", "Слива"], ["rust", "Ржавчина"], ["custom", "Своя палитра"],
+].map(([value, label]) => ({ value, label, art: h("span", { class: "settings-strip", "aria-hidden": "true" }, h("i"), h("i"), h("i")) }));
+function swatches(): void {
+  for (const { value, art } of palettes) {
     const dark = document.documentElement.dataset.theme === "dark";
-    for (const [name, mark] of marks) {
-      const colors = window.siteSettings.paletteColors(name, custom, dark);
-      [colors.menu, colors.accent, colors.highlight].forEach((color, i) => {
-        (mark.children[i] as HTMLElement).style.backgroundColor = color;
-      });
-    }
+    const colors = window.siteSettings.paletteColors(value, current.customColors, dark);
+    const raw = value === "custom" ? current.customColors : window.siteSettings.palettes[value];
+    const swatchColors = [colors.menu, "color-mix(in srgb," + colors.menu + " 70%," + raw.highlight + ")", colors.accent];
+    Array.from(art.children).forEach((part, index) => (part as HTMLElement).style.background = swatchColors[index]);
   }
-
-  const options = variants.map((variant) => {
-    const mark = h("span", { class: "swatches" }, h("i"), h("i"), h("i"));
-    marks.set(variant.name, mark);
-    const input = h("input", {
-      type: "radio",
-      name: "palette",
-      value: variant.name,
-    }) as HTMLInputElement;
-    input.checked = readSettings().palette === variant.name;
-
-    const label = h(
-      "label",
-      { class: input.checked ? "choice on" : "choice" },
-      input,
-      mark,
-      h("span", {}, variant.label),
-    );
-    labels.push(label);
-
-    input.addEventListener("change", () => {
-      changeSetting("palette", variant.name);
-      for (const item of labels) item.classList.toggle("on", item === label);
-      pickers.hidden = variant.name !== "custom";
-    });
-    return label;
-  });
-
-  updateSwatches();
-  new MutationObserver(updateSwatches).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["data-theme"],
-  });
-  pickers.hidden = readSettings().palette !== "custom";
-
-  return h(
-    "fieldset",
-    { class: "setting" },
-    h("legend", {}, "Цвета"),
-    h(
-      "div",
-      { class: "hint" },
-      "Палитра меняет фон, карточки, меню и акценты. Образцы показывают цвета в текущей теме.",
-    ),
-    h("div", { class: "choices" }, ...options),
-    pickers,
-  );
 }
+refresh.push(swatches);
+new MutationObserver(swatches).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-const resetButton = h("button", { class: "btn", type: "button" }, "Вернуть настройки по умолчанию");
-resetButton.addEventListener("click", () => {
-  resetSettings();
-  location.reload();
+const colorFields: [keyof Colors, string][] = [["menu", "Фон меню"], ["accent", "Акцент"], ["highlight", "Активный пункт"]];
+const editors = colorFields.map(([key, label]) => settingsColor(label, current.customColors[key],
+  (value) => persist("customColors", { ...current.customColors, [key]: value })));
+const custom = h("div", { class: "settings-custom" }, h("h3", {}, "Свои цвета"), ...editors.map(({ element }) => element));
+refresh.push(() => { custom.hidden = current.palette !== "custom"; });
+
+const menu = segments("Положение меню", [
+  { value: "left", label: "Слева", icon: () => icon("sidebar") },
+  { value: "right", label: "Справа", icon: () => { const svg = icon("sidebar"); svg.classList.add("settings-right-icon"); return svg; } },
+], current.menu, (value) => { if (value) persist("menu", value); });
+const view = segments("Вид каталога", [
+  { value: "grid", label: "Плитки", icon: () => icon("grid") },
+  { value: "table", label: "Таблица", icon: () => icon("list") },
+], current.catalogView, (value) => { if (value) persist("catalogView", value); });
+const density = h("div", { class: "settings-density" }, h("h3", {}, "Размер карточек"),
+  picks("tiles", "Размер карточек", ([
+    ["small", "Мелкие", 4], ["medium", "Средние", 3], ["large", "Крупные", 2],
+  ] as const).map(([value, label, count]) => ({
+    value, label, art: h("span", { class: "settings-density-art", style: "--columns:" + count, "aria-hidden": "true" },
+      ...Array.from({ length: count * 2 }, () => h("i"))),
+  }))), h("p", { class: "settings-hint" }, "Баланс между размером и количеством моделей."));
+refresh.push(() => {
+  menu.select(current.menu);
+  view.select(current.catalogView);
+  density.hidden = current.catalogView !== "grid";
 });
 
-main.append(
-  pageHead("Настройки", "внешний вид сайта в этом браузере"),
-  h(
-    "div",
-    { class: "panel settings-panel" },
-    buildChoices(
-      "theme",
-      "Тема",
-      "3D-окно и превью моделей остаются на тёмном фоне при любой теме.",
-      [
-        { value: "light", label: "Светлая" },
-        { value: "dark", label: "Тёмная" },
-        { value: "system", label: "Как в системе" },
-      ],
-    ),
-    buildPalette(),
-    buildChoices("scale", "Масштаб", "Размер всего на странице.", [
-      { value: 90, label: "90 %" },
-      { value: 100, label: "100 %" },
-      { value: 110, label: "110 %" },
-      { value: 125, label: "125 %" },
-    ]),
-    buildChoices(
-      "menu",
-      "Положение меню",
-      "С какой стороны экрана находится меню.",
-      [
-        { value: "right", label: "Справа" },
-        { value: "left", label: "Слева" },
-      ],
-    ),
-    buildChoices(
-      "tiles",
-      "Размер плиток каталога",
-      "Мелкие плитки помещают больше моделей на экран, крупные лучше показывают превью.",
-      [
-        { value: "small", label: "Мелкие" },
-        { value: "medium", label: "Средние" },
-        { value: "large", label: "Крупные" },
-      ],
-    ),
-    buildChoices(
-      "catalogView",
-      "Вид каталога",
-      "Как открывается каталог. Этот выбор запоминается и при переключении в самом каталоге.",
-      [
-        { value: "grid", label: "Плитки" },
-        { value: "table", label: "Таблица" },
-      ],
-    ),
-    buildChoices(
-      "motion",
-      "Анимация",
-      "Без анимации интерфейс спокойнее, например полоска обработки модели не движется.",
-      [
-        { value: "on", label: "Включена" },
-        { value: "off", label: "Выключена" },
-      ],
-    ),
-    h(
-      "div",
-      { class: "settings-footer" },
-      resetButton,
-      h(
-        "div",
-        { class: "hint" },
-        "Настройки хранятся только в этом браузере: на другом компьютере они будут обычными.",
-      ),
-    ),
-  ),
-);
+const button = (label: string, cls = "btn") => h("button", { class: cls, type: "button" }, label);
+const reset = h("button", { class: "btn", type: "button" }, icon("jobs"), "Сбросить настройки");
+const cancel = button("Отмена");
+const restore = button("Восстановить", "btn primary");
+const dialog = h("dialog", { class: "settings-reset", "aria-labelledby": "settings-reset-title" },
+  h("h2", { id: "settings-reset-title" }, "Восстановить настройки по умолчанию?"),
+  h("p", {}, "Текущая персонализация будет сброшена. Данные аккаунта и модели останутся без изменений."),
+  h("footer", {}, cancel, restore)) as HTMLDialogElement;
+document.body.append(dialog);
+function closeReset(): void {
+  if (dialog.dataset.closing !== undefined) return;
+  dialog.dataset.closing = "";
+  void Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)).then(() => {
+    dialog.close();
+    delete dialog.dataset.closing;
+    reset.focus();
+  });
+}
+reset.addEventListener("click", () => { dialog.showModal(); cancel.focus(); });
+cancel.addEventListener("click", closeReset);
+dialog.addEventListener("cancel", (event) => { event.preventDefault(); closeReset(); });
+dialog.addEventListener("click", (event) => { if (event.target === dialog) closeReset(); });
+dialog.addEventListener("keydown", (event) => {
+  if (event.key !== "Tab") return;
+  if ((event.shiftKey && document.activeElement === cancel) || (!event.shiftKey && document.activeElement === restore)) {
+    event.preventDefault();
+    (event.shiftKey ? restore : cancel).focus();
+  }
+});
+restore.addEventListener("click", () => {
+  current = { ...window.siteSettings.defaults, customColors: { ...window.siteSettings.defaults.customColors } };
+  const saved = window.siteSettings.save(current);
+  editors.forEach(({ set }, index) => set(current.customColors[colorFields[index][0]]));
+  refresh.forEach((sync) => sync());
+  status.textContent = saved ? "Настройки восстановлены." : "Настройки применены, но браузер не смог их сохранить.";
+  closeReset();
+});
+window.addEventListener("storage", (event) => {
+  if (event.key !== "siteSettings" && event.key !== null) return;
+  current = readSettings();
+  editors.forEach(({ set }, index) => set(current.customColors[colorFields[index][0]]));
+  refresh.forEach((sync) => sync());
+});
+
+main.append(h("div", { class: "settings-page" },
+  h("header", { class: "settings-heading" }, h("h1", {}, "Настройки"), h("p", {}, "Внешний вид и поведение приложения")),
+  h("div", { class: "settings-grid" },
+    section("Внешний вид", "palette", h("h3", {}, "Тема интерфейса"), themes,
+      h("div", { class: "settings-palette-section" }, h("h3", {}, "Цветовая палитра"), picks("palette", "Цветовая палитра", palettes), custom),
+      h("p", { class: "settings-hint" }, "3D-просмотрщик и превью моделей сохраняют тёмный фон.")),
+    h("div", { class: "settings-stack" },
+      section("Интерфейс", "grid", h("div", { class: "settings-rows" },
+        row("Масштаб", select("scale", "Масштаб", [[90, "90%"], [100, "100%"], [110, "110%"], [125, "125%"]])),
+        row("Положение меню", menu.control),
+        row("Анимации", select("motion", "Анимации", [["on", "Включены"], ["off", "Отключены"], ["system", "Как в системе"]])))),
+      section("Каталог", "box", h("h3", {}, "Вид каталога"), view.control, density))),
+  h("footer", { class: "settings-footer-bar" },
+    h("div", {}, h("strong", {}, icon("monitor"), "Локальные настройки"),
+      h("p", { class: "settings-hint" }, "Изменения применяются сразу и сохраняются в браузере")),
+    reset, status)));
+refresh.forEach((sync) => sync());

@@ -161,15 +161,19 @@ function showCatalog(teamId: number): void {
     },
     icon("list"),
   );
-  function setViewMode(mode: "grid" | "table"): void {
+  function setViewMode(mode: "grid" | "table", persist = true): void {
+    if (viewMode === mode) return;
     viewMode = mode;
-    changeSetting("catalogView", mode);
+    if (persist) changeSetting("catalogView", mode);
     gridButton.classList.toggle("on", mode === "grid");
     tableButton.classList.toggle("on", mode === "table");
     renderResults();
   }
   gridButton.addEventListener("click", () => setViewMode("grid"));
   tableButton.addEventListener("click", () => setViewMode("table"));
+  window.addEventListener("storage", (event) => {
+    if (event.key === "siteSettings" || event.key === null) setViewMode(readSettings().catalogView, false);
+  });
 
   main.append(
     head,

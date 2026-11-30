@@ -4,7 +4,7 @@ export interface SiteSettings {
   menu: "left" | "right";
   tiles: "small" | "medium" | "large";
   catalogView: "grid" | "table";
-  motion: "on" | "off";
+  motion: "on" | "off" | "system";
   palette: string;
   customColors: Colors;
 }
@@ -19,7 +19,7 @@ declare global {
   interface Window {
     siteSettings: {
       read: () => SiteSettings;
-      save: (settings: SiteSettings) => void;
+      save: (settings: SiteSettings) => boolean;
       defaults: SiteSettings;
       palettes: Record<string, Colors>;
       paletteColors: (name: string, customColors: Colors, dark: boolean) => Colors;
@@ -31,14 +31,14 @@ export function readSettings(): SiteSettings {
   return window.siteSettings.read();
 }
 
-export function changeSetting<K extends keyof SiteSettings>(name: K, value: SiteSettings[K]): void {
+export function changeSetting<K extends keyof SiteSettings>(name: K, value: SiteSettings[K]): boolean {
   const settings = readSettings();
   settings[name] = value;
-  window.siteSettings.save(settings);
+  return window.siteSettings.save(settings);
 }
 
-export function resetSettings(): void {
-  window.siteSettings.save({ ...window.siteSettings.defaults });
+export function resetSettings(): boolean {
+  return window.siteSettings.save({ ...window.siteSettings.defaults });
 }
 
 export function getScale(): number {

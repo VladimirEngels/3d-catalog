@@ -26,10 +26,14 @@
   };
 
   function textOn(hex) {
-    var r = parseInt(hex.slice(1, 3), 16);
-    var g = parseInt(hex.slice(3, 5), 16);
-    var b = parseInt(hex.slice(5, 7), 16);
-    return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#181818" : "#ffffff";
+    return luminance(hex) > 0.179 ? "#000000" : "#ffffff";
+  }
+
+  function luminance(hex) {
+    return [0.2126, 0.7152, 0.0722].reduce(function (sum, weight, i) {
+      var v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+      return sum + weight * (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    }, 0);
   }
 
   function sameColors(a, b) {
@@ -54,7 +58,10 @@
     var c = paletteColors(settings.palette, settings.customColors, dark);
     var main = c.accent;
     var css = document.documentElement.style;
-    css.setProperty("--accent", main);
+    var ink = settings.palette === "custom" &&
+      (dark ? luminance(main) < 0.29 : luminance(main) > 0.18)
+      ? (dark ? "#e2e2e2" : "#343434") : main;
+    css.setProperty("--accent", ink);
     css.setProperty("--accent-fill", main);
     css.setProperty("--on-accent", textOn(main));
     css.setProperty("--accent-soft", "color-mix(in srgb, " + main + " 20%, var(--surface))");
@@ -75,10 +82,19 @@
   function read() {
     try {
       var saved = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || "{}"));
+      var choices = { theme: ["light", "dark", "system"], scale: [90, 100, 110, 125],
+        menu: ["left", "right"], tiles: ["small", "medium", "large"], catalogView: ["grid", "table"],
+        motion: ["on", "off", "system"] };
+      Object.keys(choices).forEach(function (key) {
+        if (!choices[key].includes(saved[key])) saved[key] = DEFAULTS[key];
+      });
       if (saved.palette !== "custom" && !Object.hasOwn(PALETTES, saved.palette)) {
         saved.palette = DEFAULTS.palette;
       }
       saved.customColors = Object.assign({}, DEFAULTS.customColors, saved.customColors);
+      Object.keys(DEFAULT_COLORS).forEach(function (key) {
+        if (!/^#[\da-f]{6}$/i.test(saved.customColors[key])) saved.customColors[key] = DEFAULT_COLORS[key];
+      });
       if (OLD_DEFAULTS.some(function (colors) { return sameColors(saved.customColors, colors); })) {
         saved.customColors = Object.assign({}, DEFAULT_COLORS);
       }
@@ -98,21 +114,30 @@
     root.setAttribute("data-theme", dark ? "dark" : "light");
     root.setAttribute("data-menu", settings.menu);
     root.setAttribute("data-tiles", settings.tiles);
-    root.setAttribute("data-motion", settings.motion);
+    var reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    root.setAttribute("data-motion", settings.motion === "system" ? (reduced ? "off" : "on") : settings.motion);
     root.style.zoom = settings.scale / 100;
     root.style.setProperty("--site-scale", settings.scale / 100);
     applyColors(settings, dark);
   }
 
   function save(settings) {
+    var persisted = true;
     try {
       localStorage.setItem(KEY, JSON.stringify(settings));
-    } catch (error) {}
+    } catch (error) { persisted = false; }
     apply(settings);
+    return persisted;
   }
 
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
     apply(read());
+  });
+  matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", function () {
+    apply(read());
+  });
+  window.addEventListener("storage", function (event) {
+    if (event.key === KEY || event.key === null) apply(read());
   });
 
   apply(read());
