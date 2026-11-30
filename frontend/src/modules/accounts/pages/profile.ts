@@ -1,3 +1,5 @@
+import { ApiError } from "@shared/api/http";
+import { confirmAction } from "@shared/ui/dialog";
 import { getSession, rememberTeam, roleName, switchTeam } from "@shared/session";
 import type { TeamMembership, User } from "@shared/api/types";
 import { accountName, initials, publishIdentity, type AccountIdentity } from "@shared/ui/avatar";
@@ -38,7 +40,9 @@ const teamsLabel = h("span", { class: "profile-muted" });
 const currentTeam = h("div", { class: "profile-current-team" });
 const intro = card(h("div", { class: "profile-account" },
   profilePhoto(user, (avatarRevision, message) => { updateIdentity({ avatarRevision }); report(message); }),
-  h("div", { class: "profile-who" }, accountName(user, "h2"), h("p", {}, user.email), teamsLabel), currentTeam));
+  h("div", { class: "profile-who" }, accountName(user, "h2"), h("p", {}, user.email),
+    user.isAdmin ? h("span", { class: "profile-role" }, icon("lock"), "Системный администратор") : teamsLabel),
+  user.isAdmin ? null : currentTeam));
 intro.classList.add("profile-intro");
 
 const displayName = h("input", { type: "text", value: user.name, maxlength: "100", required: "",
@@ -139,7 +143,15 @@ function teamRow(team: TeamMembership): HTMLElement {
     profileDialog("Выйти из команды «" + team.teamName + "»?", "logout", trigger, content,
       "Выйти из команды", async (close, error) => {
         try {
-          await leaveTeam(team.teamId);
+          try {
+            await leaveTeam(team.teamId);
+          } catch (cause) {
+            if (!(cause instanceof ApiError) || cause.details?.privateModels !== true) throw cause;
+            if (!await confirmAction("Выйти из команды с личными моделями?",
+              `${cause.message} Если всё же выйти, модели останутся личными, а доступ вернётся только после восстановления членства.`,
+              "Всё равно выйти")) return;
+            await leaveTeam(team.teamId, true);
+          }
           close();
           session.teams = session.teams.filter(({ teamId }) => teamId !== team.teamId);
           if (active) {
@@ -181,12 +193,14 @@ function updateTeams(): void {
   window.dispatchEvent(new Event("team-memberships"));
 }
 search.addEventListener("input", renderTeams);
-updateTeams();
+if (!user.isAdmin) updateTeams();
 
-main.append(h("div", { class: "profile-page" },
-  h("header", { class: "profile-heading" }, h("h1", {}, "Профиль"), h("p", {}, "Управление учётной записью и командами")),
+main.append(h("div", { class: user.isAdmin ? "profile-page profile-system-admin" : "profile-page" },
+  h("header", { class: "profile-heading" }, h("h1", {}, "Профиль"), h("p", {}, user.isAdmin ? "Личные данные и безопасность учётной записи" : "Управление учётной записью и командами")),
   intro, h("div", { class: "profile-columns" },
     h("div", { class: "profile-stack" }, card(title("Личные данные", "person"), nameForm), security),
-    h("div", { class: "profile-stack" }, teams, notices)), status));
-void showInvitationList(notices);
-if (new URLSearchParams(location.search).has("newTeam")) create.click();
+    user.isAdmin ? null : h("div", { class: "profile-stack" }, teams, notices)), status));
+if (!user.isAdmin) {
+  void showInvitationList(notices);
+  if (new URLSearchParams(location.search).has("newTeam")) create.click();
+}

@@ -107,3 +107,13 @@
   .profile-security-row { grid-template-columns: auto minmax(0,1fr); }
   .profile-security-row .btn { grid-column: 2; justify-self: start; }
 }
+
+.profile-system-admin { max-inline-size: 43rem; }
+.profile-system-admin .profile-account { grid-template-columns: auto minmax(0,1fr); }
+.profile-system-admin .profile-columns { grid-template-columns: minmax(0,1fr); }
+.profile-system-admin .profile-role { display: inline-flex; align-items: center; gap: .3rem; margin-top: .55rem; padding: .25rem .55rem; }
+.profile-system-admin .profile-role .icon { width: .8rem; height: .8rem; }
+
+.profile-system-admin input:focus-visible {
+  outline: 1px solid var(--focus); outline-offset: -1px; border-color: var(--focus); box-shadow: none;
+}

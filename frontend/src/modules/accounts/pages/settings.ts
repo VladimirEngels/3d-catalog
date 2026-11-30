@@ -1,3 +1,4 @@
+import { confirmAction } from "@shared/ui/dialog";
 import { getSession } from "@shared/session";
 import { readSettings, type Colors, type SiteSettings } from "@shared/settings";
 import { segments } from "@shared/ui/compact-controls";
@@ -12,11 +13,21 @@ const main = await mountLayout("", session.user.isAdmin ? "admin" : "team");
 const status = h("p", { class: "settings-status", role: "status" });
 let current = readSettings();
 const refresh: (() => void)[] = [];
+let saveRevision = 0;
+const failure = "Не удалось сохранить настройки аккаунта. Изменения применены в этой вкладке.";
+
+function reportSave(save: Promise<boolean>, message = ""): void {
+  const revision = ++saveRevision;
+  status.textContent = "";
+  void save.then((saved) => {
+    if (revision === saveRevision) status.textContent = saved ? message : failure;
+  });
+}
 
 function persist<K extends keyof SiteSettings>(key: K, value: SiteSettings[K]): void {
   current = { ...current, [key]: value };
-  const saved = window.siteSettings.save(current);
-  status.textContent = saved ? "" : "Браузер не сохранил настройки. Изменения действуют до перезагрузки.";
+  reportSave(window.siteSettings.save(current));
+  importOld.hidden = true;
   refresh.forEach((sync) => sync());
 }
 
@@ -130,18 +141,32 @@ dialog.addEventListener("keydown", (event) => {
 });
 restore.addEventListener("click", () => {
   current = { ...window.siteSettings.defaults, customColors: { ...window.siteSettings.defaults.customColors } };
-  const saved = window.siteSettings.save(current);
+  reportSave(window.siteSettings.save(current, true), "Настройки восстановлены.");
+  importOld.hidden = true;
   editors.forEach(({ set }, index) => set(current.customColors[colorFields[index][0]]));
   refresh.forEach((sync) => sync());
-  status.textContent = saved ? "Настройки восстановлены." : "Настройки применены, но браузер не смог их сохранить.";
   closeReset();
 });
-window.addEventListener("storage", (event) => {
-  if (event.key !== "siteSettings" && event.key !== null) return;
+function refreshAppearance(): void {
   current = readSettings();
   editors.forEach(({ set }, index) => set(current.customColors[colorFields[index][0]]));
   refresh.forEach((sync) => sync());
+  importOld.hidden = !window.siteSettings.readLegacy();
+}
+const importOld = button("Импортировать прежнее оформление") as HTMLButtonElement;
+importOld.hidden = !window.siteSettings.readLegacy();
+importOld.addEventListener("click", async () => {
+  const confirmed = await confirmAction("Импортировать прежнее оформление?",
+    "Эти настройки хранились для всего браузера. Продолжите, если хотите закрепить их за текущим аккаунтом.", "Импортировать");
+  if (!confirmed) return;
+  importOld.disabled = true;
+  reportSave(window.siteSettings.importLegacy().then(saved => {
+    refreshAppearance();
+    importOld.disabled = false;
+    return saved;
+  }), "Прежнее оформление импортировано.");
 });
+window.addEventListener("site-settings-change", refreshAppearance);
 
 main.append(h("div", { class: "settings-page" },
   h("header", { class: "settings-heading" }, h("h1", {}, "Настройки"), h("p", {}, "Внешний вид и поведение приложения")),
@@ -151,12 +176,12 @@ main.append(h("div", { class: "settings-page" },
       h("p", { class: "settings-hint" }, "3D-просмотрщик и превью моделей сохраняют тёмный фон.")),
     h("div", { class: "settings-stack" },
       section("Интерфейс", "grid", h("div", { class: "settings-rows" },
-        row("Масштаб", select("scale", "Масштаб", [[90, "90%"], [100, "100%"], [110, "110%"], [125, "125%"]])),
+        row("Масштаб", select("scale", "Масштаб", [[90, "90%"], [100, "100%"], [110, "110%"], [125, "125%"], [150, "150%"]])),
         row("Положение меню", menu.control),
         row("Анимации", select("motion", "Анимации", [["on", "Включены"], ["off", "Отключены"], ["system", "Как в системе"]])))),
       section("Каталог", "box", h("h3", {}, "Вид каталога"), view.control, density))),
   h("footer", { class: "settings-footer-bar" },
-    h("div", {}, h("strong", {}, icon("monitor"), "Локальные настройки"),
-      h("p", { class: "settings-hint" }, "Изменения применяются сразу и сохраняются в браузере")),
-    reset, status)));
+    h("div", {}, h("strong", {}, icon("monitor"), "Настройки аккаунта"),
+      h("p", { class: "settings-hint" }, "Изменения применяются сразу и сохраняются в аккаунте")),
+    h("div", { class: "settings-footer-actions" }, importOld, reset), status)));
 refresh.forEach((sync) => sync());

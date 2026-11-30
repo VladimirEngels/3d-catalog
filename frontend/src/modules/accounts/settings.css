@@ -103,3 +103,6 @@ button.settings-sample { cursor: pointer; }
   .settings-footer-bar { grid-template-columns: 1fr; }
   .settings-footer-bar .btn { justify-self: start; }
 }
+
+.settings-footer-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.settings-footer-actions .btn { white-space: normal; height: auto; min-height: 40px; padding-block: .35rem; }
