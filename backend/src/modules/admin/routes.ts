@@ -4,6 +4,8 @@ import { log } from "../../logger";
 import { requireAuth, requireSystemAdmin } from "../../middleware/auth";
 import { requireTeamRole } from "../../middleware/team-access";
 import { readId, readText } from "../../validation";
+import { readCalendarPeriod } from "../../calendar-period";
+import { analyticsResources, conversionAnalytics, workspaceAnalytics } from "./workspace-analytics";
 import * as repository from "./repository";
 
 export const adminRouter = Router();
@@ -40,6 +42,7 @@ adminRouter.get("/teams/:teamId/log", requireAuth, requireTeamRole("owner"), asy
     userId: readSmallNumber(req.query.user),
     action: LOG_ACTIONS.includes(action) ? action : null,
     days: readSmallNumber(req.query.days),
+    period: readCalendarPeriod(req.query),
     query: readText(req.query.q).trim().slice(0, 200),
     limit: PAGE_SIZE,
     offset: page * PAGE_SIZE,
@@ -70,6 +73,19 @@ adminRouter.get(
     res.json(await repository.getTeamSummary(res.locals.team.id, readPeriod(req)));
   },
 );
+
+adminRouter.get("/teams/:teamId/analytics/:section", requireAuth, requireTeamRole("owner"), async (req, res) => {
+  const teamId = res.locals.team.id;
+  res.set("Cache-Control", "private, no-store");
+  if (req.params.section === "resources") {
+    res.json(await analyticsResources(teamId, req.query.sort === "triangles"));
+    return;
+  }
+  const period = readCalendarPeriod(req.query);
+  if (req.params.section === "workspace") res.json(await workspaceAnalytics(teamId, period));
+  else if (req.params.section === "conversions") res.json(await conversionAnalytics(teamId, period));
+  else throw new AppError(404, "Раздел аналитики не найден");
+});
 
 adminRouter.get("/admin/stats", requireAuth, requireSystemAdmin, async (req, res) => {
   res.json(await repository.getSystemStats(readPeriod(req)));

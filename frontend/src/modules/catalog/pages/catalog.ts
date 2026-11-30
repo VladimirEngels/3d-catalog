@@ -1,6 +1,6 @@
 import { openCreateTeamDialog, showInvitationList } from "@modules/accounts/index";
 import { openConvertDialog } from "@modules/conversion/index";
-import { can, getSession, rememberTeam } from "@shared/session";
+import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
 import { dateRangeLabel } from "@shared/ui/date-range";
 import { changeSetting, readSettings } from "@shared/settings";
 import { h } from "@shared/ui/dom";
@@ -25,11 +25,7 @@ import "../catalog.css";
 import "./catalog-inspector.css";
 
 const linkTeam = Number(new URLSearchParams(location.search).get("workspace"));
-const initialSession = await getSession();
-if (initialSession.teams.some(({ teamId }) => teamId === linkTeam) && initialSession.team?.teamId !== linkTeam) {
-  rememberTeam(linkTeam);
-  initialSession.team = initialSession.teams.find(({ teamId }) => teamId === linkTeam) ?? initialSession.team;
-}
+await restoreWorkspaceFromUrl();
 const main = await mountLayout("catalog");
 const session = await getSession();
 

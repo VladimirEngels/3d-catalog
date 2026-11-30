@@ -1,4 +1,4 @@
-import { can, getSession } from "@shared/session";
+import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
 import { accountName, userAvatar } from "@shared/ui/avatar";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
@@ -6,8 +6,10 @@ import { formatMoment } from "@shared/ui/format";
 import { icon } from "@shared/ui/icons";
 import { mountLayout, pageHead } from "@shared/ui/layout";
 import { buildPager } from "@shared/ui/pager";
+import { dateRangeLabel } from "@shared/ui/date-range";
 import { getTeamLog, type LogFilters, type LogResponse } from "../api";
 
+await restoreWorkspaceFromUrl();
 const main = await mountLayout("log");
 const session = await getSession();
 
@@ -28,7 +30,10 @@ const ACTION_NAMES: Record<string, string> = {
   invite: "Приглашение",
 };
 
-const filters: LogFilters = { user: "", action: "", days: "", query: "" };
+const url = new URLSearchParams(location.search);
+const filters: LogFilters = { user: url.get("user") ?? "", action: url.get("action") ?? "", days: "", query: "",
+  from: url.get("from") ?? "", to: url.get("to") ?? "", tz: url.get("tz") ?? "" };
+const initialRange = Boolean(filters.from || filters.to);
 let page = 0;
 let authorsLoaded = false;
 
@@ -68,8 +73,14 @@ const periodSelect = buildFilterSelect(
   ],
   (value) => {
     filters.days = value;
+    filters.from = filters.to = filters.tz = "";
   },
 );
+if (initialRange) {
+  periodSelect.append(h("option", { value: "custom", disabled: "" }, dateRangeLabel({ from: filters.from!, to: filters.to! })));
+  periodSelect.value = "custom";
+}
+actionSelect.value = filters.action;
 
 const searchInput = h("input", {
   type: "text",
@@ -94,6 +105,7 @@ function render(data: LogResponse): void {
       userSelect.append(h("option", { value: String(author.id) }, author.name));
     }
     authorsLoaded = true;
+    userSelect.value = filters.user;
   }
 
   if (data.items.length === 0) {

@@ -1,9 +1,11 @@
+import { calendarWhere, type readCalendarPeriod } from "../../calendar-period";
 import { db } from "../../db";
 
 export interface LogFilters {
   userId: number | null;
   action: string | null;
   days: number | null;
+  period: ReturnType<typeof readCalendarPeriod>;
   query: string;
   limit: number;
   offset: number;
@@ -42,6 +44,7 @@ export async function listTeamLog(teamId: number, filters: LogFilters): Promise<
   if (filters.days !== null) {
     conditions.push(`l.created_at >= now() - ${param(filters.days)} * interval '1 day'`);
   }
+  conditions.push(...calendarWhere("l.created_at", filters.period, param));
   if (filters.query !== "") {
     const escaped = filters.query.replace(/[\\%_]/g, "\\$&");
     conditions.push(`l.details ILIKE ${param(`%${escaped}%`)}`);

@@ -10,11 +10,12 @@ import { readId, readText } from "../../validation";
 import { lockTeam } from "../accounts/team-repository";
 import { absolutePath } from "../../storage";
 import { readStructuralReport } from "../quality/report";
+import { ERROR_CATEGORIES, ERROR_CODE, historyConditions, JOB_FORMATS, JOB_STATUSES, readHistoryFilters } from "./history-filters";
 
 export const conversionRouter = Router();
 
 const TEXTURE_FORMATS = ["OBJ", "GLB"];
-const FORMATS = [...TEXTURE_FORMATS, "STL", "PLY"];
+const FORMATS = JOB_FORMATS;
 const MAX_MODELS_AT_ONCE = 200;
 const PAGE_SIZE = 50;
 
@@ -134,6 +135,8 @@ interface JobRow {
   upscale_textures: boolean;
   status: string;
   error_message: string | null;
+  error_code: keyof typeof ERROR_CATEGORIES;
+  score: string | null;
   created_at: Date;
   finished_at: Date | null;
   result_file_id: number | null;
@@ -147,35 +150,47 @@ conversionRouter.get(
   requireTeamRole("member"),
   async (req, res) => {
     const { user, team } = res.locals;
-    const group = STATUS_GROUPS[readText(req.query.status)] ?? null;
+    const filters = readHistoryFilters(req.query);
+    if (filters.scope && team.role !== "owner") throw new AppError(403, "Общая история доступна владельцу команды");
+    const status = filters.status;
+    const group = status === "active" ? STATUS_GROUPS.active : JOB_STATUSES.some((value) => value === status) ? [status] : null;
     const pageText = readText(req.query.page);
     const page = /^\d{1,6}$/.test(pageText) ? Number(pageText) : 0;
 
+    const params: unknown[] = [team.id];
+    const param = (value: unknown) => "$" + params.push(value);
+    const conditions = ["m.team_id = $1"];
+    if (!filters.scope) conditions.push(`j.created_by = ${param(user.id)}`);
+    conditions.push(...historyConditions(filters, param));
     const fromJobs = `
     FROM conversion_jobs j
     JOIN model_versions v ON v.id = j.version_id
     JOIN models m ON m.id = v.model_id
-    WHERE m.team_id = $1 AND j.created_by = $2`;
+    LEFT JOIN quality_checks q ON q.job_id = j.id
+    WHERE ${conditions.join(" AND ")}`;
+    const countsParams = [...params];
+    const statusWhere = group ? `AND j.status = ANY(${param(group)}::text[])` : "";
 
     const rows = await db.query<JobRow>(
       `SELECT j.id, m.id AS model_id, m.name AS model_name, v.preview_path IS NOT NULL AS has_preview,
             (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS source_format,
-            j.target_format, j.upscale_textures, j.status, j.error_message, j.created_at, j.finished_at,
+            j.target_format, j.upscale_textures, j.status, j.error_message, (${ERROR_CODE}) AS error_code,
+            j.created_at, j.finished_at, q.similarity_percent AS score,
             (SELECT f.id FROM files f WHERE f.job_id = j.id ORDER BY f.id LIMIT 1) AS result_file_id,
             (SELECT f.storage_path FROM files f WHERE f.job_id = j.id ORDER BY f.id LIMIT 1) AS result_file_path,
-            (SELECT count(*) FROM conversion_jobs older WHERE older.status = 'queued' AND older.id < j.id) AS jobs_before
-     FROM conversion_jobs j
-     JOIN model_versions v ON v.id = j.version_id
-     JOIN models m ON m.id = v.model_id
-     WHERE m.team_id = $1 AND j.created_by = $2 AND ($3::text[] IS NULL OR j.status = ANY($3))
+            (SELECT count(*) FROM conversion_jobs older
+              JOIN model_versions ov ON ov.id = older.version_id JOIN models om ON om.id = ov.model_id
+              WHERE older.status = 'queued' AND older.id < j.id AND om.team_id = $1
+              ${filters.scope ? "" : "AND older.created_by = j.created_by"}) AS jobs_before
+     ${fromJobs} ${statusWhere}
      ORDER BY j.created_at DESC, j.id DESC
-     LIMIT $4 OFFSET $5`,
-      [team.id, user.id, group, PAGE_SIZE, page * PAGE_SIZE],
+     LIMIT ${param(PAGE_SIZE)} OFFSET ${param(page * PAGE_SIZE)}`,
+      params,
     );
 
     const counts = await db.query<{ status: string; count: string }>(
       `SELECT j.status, count(*) AS count ${fromJobs} GROUP BY j.status`,
-      [team.id, user.id],
+      countsParams,
     );
     const countOf = (statuses: string[]) =>
       counts.rows
@@ -189,7 +204,9 @@ conversionRouter.get(
             row.status === "done" && row.result_file_path
               ? await readStructuralReport(row.result_file_path)
               : null;
-          const quality = report?.visual?.status === "done" ? report.visual.score : null;
+          const quality = row.score === null
+            ? !filters.scope && report?.visual?.status === "done" ? report.visual.score : null
+            : Number(row.score);
           return {
             id: row.id,
             modelId: row.model_id,
@@ -199,7 +216,7 @@ conversionRouter.get(
             targetFormat: row.target_format,
             upscaleTextures: row.upscale_textures,
             status: row.status,
-            error: row.error_message,
+            error: row.status === "failed" && filters.scope ? ERROR_CATEGORIES[row.error_code] : row.error_message,
             createdAt: row.created_at,
             finishedAt: row.finished_at,
             quality,
@@ -215,6 +232,7 @@ conversionRouter.get(
       ),
       page,
       pageSize: PAGE_SIZE,
+      total: countOf(group ?? [...JOB_STATUSES]),
       counts: {
         all: countOf(["queued", "running", "done", "failed"]),
         active: countOf(STATUS_GROUPS.active),

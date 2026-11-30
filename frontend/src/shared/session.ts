@@ -70,6 +70,22 @@ export function rememberTeam(teamId: number): void {
   localStorage.setItem(TEAM_KEY, String(teamId));
 }
 
+export async function restoreWorkspaceFromUrl(): Promise<void> {
+  const value = new URLSearchParams(location.search).get("workspace");
+  if (value === null) return;
+  const session = await getSession();
+  const team = session.teams.find(({ teamId }) => String(teamId) === value);
+  if (!team) {
+    location.replace("/pages/catalog.html");
+    await new Promise(() => {});
+    return;
+  }
+  if (team.teamId !== session.team?.teamId) {
+    rememberTeam(team.teamId);
+    session.team = team;
+  }
+}
+
 export function switchTeam(teamId: number): void {
   rememberTeam(teamId);
   location.href = "/pages/catalog.html";

@@ -1,4 +1,4 @@
-import { can, getSession } from "@shared/session";
+import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
 import { accountName, userAvatar } from "@shared/ui/avatar";
 import { confirmAction, showMessage } from "@shared/ui/dialog";
 import { h } from "@shared/ui/dom";
@@ -19,6 +19,7 @@ import {
 } from "../api";
 import "../accounts.css";
 
+await restoreWorkspaceFromUrl();
 const main = await mountLayout("members");
 const session = await getSession();
 

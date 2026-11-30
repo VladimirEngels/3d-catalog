@@ -1,4 +1,6 @@
 import { request } from "@shared/api/http";
+import type { JobStatus } from "@shared/api/types";
+import type { AccountIdentity } from "@shared/ui/avatar";
 
 export interface LogItem {
   id: number;
@@ -23,6 +25,9 @@ export interface LogFilters {
   action: string;
   days: string;
   query: string;
+  from?: string;
+  to?: string;
+  tz?: string;
 }
 
 export function getTeamLog(
@@ -34,6 +39,7 @@ export function getTeamLog(
   if (filters.user !== "") params.set("user", filters.user);
   if (filters.action !== "") params.set("action", filters.action);
   if (filters.days !== "") params.set("days", filters.days);
+  for (const key of ["from", "to", "tz"] as const) if (filters[key]) params.set(key, filters[key]);
   if (filters.query.trim() !== "") params.set("q", filters.query.trim());
   return request("GET", `/teams/${teamId}/log?${params}`);
 }
@@ -43,27 +49,42 @@ export interface DayCount {
   count: number;
 }
 
-export interface TeamSummary {
+export interface WorkspaceAnalytics {
   models: number;
-  members: number;
   newModels: number;
+  members: number;
   newMembers: number;
-  jobs: number;
-  failedJobs: number;
-  jobsByDay: DayCount[];
-  errorReasons: { reason: string; count: number }[];
-  formats: { format: string; count: number }[];
-  largestModels: {
-    id: number;
-    name: string;
-    authorName: string;
-    triangles: number;
-    sizeBytes: number;
-  }[];
+  activity: (AccountIdentity & { models: number; jobs: number })[];
+  storage: { source: number; result: number; textures: number };
 }
 
-export function getTeamSummary(teamId: number, days: string): Promise<TeamSummary> {
-  return request("GET", `/teams/${teamId}/summary?days=${days}`);
+export interface ConversionAnalytics {
+  status: Record<JobStatus, number>;
+  buckets: { from: string; to: string; count: number; status: Record<JobStatus, number> }[];
+  dayCount: number;
+  activeDays: number;
+  peak: number;
+  formats: { format: string; count: number }[];
+  errors: { code: string; reason: string; count: number }[];
+  quality: { average: number | null; scored: number; unscored: number; low: number; good: number; threshold: number };
+}
+
+export interface ResourceModel {
+  id: number;
+  name: string;
+  authorName: string;
+  hasPreview: boolean;
+  format: string | null;
+  triangles: number;
+  sizeBytes: number;
+}
+
+export type AnalyticsSections = { workspace: WorkspaceAnalytics; conversions: ConversionAnalytics; resources: ResourceModel[] };
+
+export function getAnalytics<K extends keyof AnalyticsSections>(
+  teamId: number, section: K, params: URLSearchParams, signal?: AbortSignal,
+): Promise<AnalyticsSections[K]> {
+  return request("GET", `/teams/${teamId}/analytics/${section}?${params}`, undefined, signal);
 }
 
 export interface SystemStats {

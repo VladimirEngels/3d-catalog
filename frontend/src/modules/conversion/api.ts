@@ -31,6 +31,7 @@ export interface JobsResponse {
   items: Job[];
   page: number;
   pageSize: number;
+  total: number;
   counts: { all: number; active: number; done: number; failed: number };
 }
 
@@ -47,8 +48,11 @@ export function createConversions(
   });
 }
 
-export function getJobs(teamId: number, status: string, page: number): Promise<JobsResponse> {
-  return request("GET", `/teams/${teamId}/jobs?status=${status}&page=${page}`);
+export function getJobs(teamId: number, status: string, page: number, filters: URLSearchParams): Promise<JobsResponse> {
+  const params = new URLSearchParams(filters);
+  params.set("status", status);
+  params.set("page", String(page));
+  return request("GET", `/teams/${teamId}/jobs?${params}`);
 }
 
 export function cancelJob(teamId: number, jobId: number): Promise<void> {

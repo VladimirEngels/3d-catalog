@@ -1,4 +1,5 @@
-import { can, getSession } from "@shared/session";
+import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
+import { dateRangeLabel } from "@shared/ui/date-range";
 import { confirmAction, showMessage } from "@shared/ui/dialog";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
@@ -9,6 +10,7 @@ import { buildPager } from "@shared/ui/pager";
 import { cancelJob, getJobs, type Job, type JobsResponse } from "../api";
 import "../conversion.css";
 
+await restoreWorkspaceFromUrl();
 const main = await mountLayout("jobs");
 const session = await getSession();
 
@@ -28,10 +30,53 @@ const STATUS_NAMES: Record<Job["status"], string> = {
   failed: "Ошибка",
 };
 
-let tab = "";
+const url = new URLSearchParams(location.search);
+const historyFilters = new URLSearchParams();
+for (const key of ["from", "to", "tz", "format", "error", "user", "score", "minScore", "maxScore", "scope"]) {
+  const value = url.get(key);
+  if (value) historyFilters.set(key, value);
+}
+if (session.team?.role !== "owner") historyFilters.delete("scope");
+let tab = ["active", "queued", "running", "done", "failed"].includes(url.get("status") ?? "") ? url.get("status")! : "";
 let page = 0;
+let requestId = 0;
+let lastRendered = "";
 const tabBar = h("div", { class: "tabs" });
+const chips = h("div", { class: "chips", "aria-label": "Применённые фильтры" });
 const content = h("div", {});
+
+function renderFilters(): void {
+  const labels: { label: string; keys: string[] }[] = [];
+  const from = historyFilters.get("from") ?? "", to = historyFilters.get("to") ?? "";
+  if (from || to) labels.push({ label: dateRangeLabel({ from, to }), keys: ["from", "to", "tz"] });
+  const format = historyFilters.get("format");
+  if (format) labels.push({ label: "Формат " + format, keys: ["format"] });
+  const error = historyFilters.get("error");
+  const errorNames: Record<string, string> = { timeout: "Превышено время выполнения", geometry: "Ошибка геометрии модели",
+    assets: "Не удалось прочитать файлы модели", unsupported: "Формат или свойства не поддерживаются",
+    limit: "Превышен допустимый размер", other: "Другая ошибка конвертации" };
+  if (error) labels.push({ label: errorNames[error] ?? "Причина ошибки", keys: ["error"] });
+  const user = historyFilters.get("user");
+  if (user) labels.push({ label: "Инициатор конвертации", keys: ["user"] });
+  const score = historyFilters.get("score");
+  const scoreNames: Record<string, string> = { scored: "С оценкой SSIM", unscored: "Без оценки SSIM",
+    low: "SSIM ниже 80%", good: "SSIM от 80%" };
+  if (score) labels.push({ label: scoreNames[score] ?? `SSIM ${historyFilters.get("minScore") ?? 0}–${historyFilters.get("maxScore") ?? 100}%`,
+    keys: ["score", "minScore", "maxScore"] });
+  if (historyFilters.get("scope") === "team") labels.push({ label: "Вся команда", keys: ["scope", "user"] });
+  if (tab === "queued" || tab === "running") labels.push({ label: STATUS_NAMES[tab], keys: ["status"] });
+  chips.hidden = !labels.length;
+  chips.replaceChildren(...labels.map(({ label, keys }) => {
+    const remove = h("button", { type: "button", class: "x", "aria-label": "Убрать: " + label }, "×");
+    remove.addEventListener("click", () => {
+      for (const key of keys) historyFilters.delete(key);
+      if (keys.includes("status")) tab = "";
+      page = 0;
+      void load();
+    });
+    return h("span", { class: "chip" }, label, remove);
+  }));
+}
 
 function buildStatus(job: Job): HTMLElement {
   const cell = h("td", {}, h("span", { class: `status ${job.status}` }, STATUS_NAMES[job.status]));
@@ -39,7 +84,8 @@ function buildStatus(job: Job): HTMLElement {
     cell.append(h("div", { class: "progress running-bar" }, h("div")));
   } else if (job.status === "queued") {
     const text =
-      job.jobsBefore === 0 ? "Следующая в очереди" : `Впереди в очереди: ${job.jobsBefore}`;
+      job.jobsBefore === 0 ? "Ожидает запуска" :
+        `${historyFilters.get("scope") === "team" ? "От команды впереди" : "Ваших конвертаций впереди"}: ${job.jobsBefore}`;
     cell.append(h("div", { class: "muted job-note" }, text));
   } else if (job.status === "failed" && job.error) {
     cell.append(h("div", { class: "err-text" }, job.error));
@@ -66,7 +112,7 @@ function buildQuality(job: Job): HTMLElement {
 }
 
 function buildAction(job: Job): HTMLElement | null {
-  const modelPage = `/pages/model.html?id=${job.modelId}`;
+  const modelPage = `/pages/model.html?id=${job.modelId}&workspace=${teamId}`;
 
   if (job.status === "queued") {
     const button = h("button", { class: "btn small", type: "button" }, "Отменить");
@@ -128,7 +174,7 @@ function buildRow(job: Job): HTMLElement {
         "div",
         { class: "model-cell" },
         h("div", { class: "preview" }, preview),
-        h("a", { href: `/pages/model.html?id=${job.modelId}` }, job.modelName),
+        h("a", { href: `/pages/model.html?id=${job.modelId}&workspace=${teamId}` }, job.modelName),
       ),
     ),
     h(
@@ -155,7 +201,7 @@ function renderTabs(data: JobsResponse): void {
     ...tabs.map(([id, label, count]) => {
       const link = h(
         "a",
-        { href: "#", class: id === tab ? "active" : "tab" },
+        { href: "#", class: id === tab || (id === "active" && ["queued", "running"].includes(tab)) ? "active" : "tab" },
         label,
         h("span", { class: "count" }, String(count)),
       );
@@ -184,7 +230,7 @@ function render(data: JobsResponse): void {
   }
 
   const head = ["Модель", "Форматы", "Состояние", "Оценка качества", "Создано", ""];
-  const total = tab === "" ? data.counts.all : data.counts[tab as "active" | "done" | "failed"];
+  const total = data.total;
   content.replaceChildren(
     h(
       "div",
@@ -203,13 +249,27 @@ function render(data: JobsResponse): void {
   );
 }
 
-async function load(): Promise<void> {
+async function load(background = false): Promise<void> {
+  const current = ++requestId;
+  if (!background) {
+    renderFilters();
+    const params = new URLSearchParams(historyFilters);
+    if (tab) params.set("status", tab);
+    if (url.has("workspace")) params.set("workspace", String(teamId));
+    history.replaceState(history.state, "", location.pathname + (params.size ? "?" + params : ""));
+  }
   try {
     const currentTab = tab;
     const currentPage = page;
-    const data = await getJobs(teamId, currentTab, currentPage);
-    if (currentTab === tab && currentPage === page) render(data);
+    const data = await getJobs(teamId, currentTab, currentPage, historyFilters);
+    const snapshot = JSON.stringify(data);
+    if (current === requestId && (!background || snapshot !== lastRendered)) {
+      lastRendered = snapshot;
+      render(data);
+    }
   } catch (error) {
+    if (current !== requestId) return;
+    lastRendered = "";
     content.replaceChildren(
       h("div", { class: "empty-box" }, h("b", {}, "Не удалось загрузить список конвертаций"), errorText(error)),
     );
@@ -224,6 +284,7 @@ main.append(
     "После конвертации доступен отчёт по геометрии, визуальной похожести и увеличению цветовых текстур, если оно выбрано.",
   ),
   tabBar,
+  chips,
   content,
 );
 await load();
@@ -232,7 +293,7 @@ setInterval(async () => {
   if (document.hidden || refreshing) return;
   refreshing = true;
   try {
-    await load();
+    await load(true);
   } finally {
     refreshing = false;
   }

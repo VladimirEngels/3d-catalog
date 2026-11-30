@@ -1,7 +1,7 @@
 import { openConvertDialog } from "@modules/conversion/index";
 import { showQualityReport, showTextureCompare } from "@modules/quality/index";
 import { openNewVersionDialog } from "@modules/upload/index";
-import { can, getSession } from "@shared/session";
+import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
 import { confirmAction, showMessage } from "@shared/ui/dialog";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
@@ -24,6 +24,7 @@ import { showViewer } from "../components/viewer";
 import { buildViewerDiagnostics } from "../components/viewer-diagnostics";
 import "../catalog.css";
 
+await restoreWorkspaceFromUrl();
 const main = await mountLayout("catalog");
 const session = await getSession();
 const modelId = Number(new URLSearchParams(location.search).get("id"));
