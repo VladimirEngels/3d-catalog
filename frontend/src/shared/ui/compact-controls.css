@@ -1,0 +1,55 @@
+.compact-segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.compact-segments button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 29px;
+  padding: 3px 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 150ms, color 150ms;
+}
+.compact-segments button:hover { color: var(--text); }
+.compact-segments button[aria-pressed="true"] { color: var(--text); background: var(--accent-soft); border-color: var(--border); font-weight: 600; }
+.compact-segments .icon { width: 14px; height: 14px; flex: none; }
+.compact-range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 7px 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.compact-range label { display: grid; gap: 2px; padding: 0 10px; color: var(--text-muted); font-size: 12px; min-width: 0; }
+.compact-range label + label { border-inline-start: 1px solid var(--border); }
+.compact-range input { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; }
+.compact-range:focus-within { border-color: var(--accent); }
+.compact-range-error { margin: 4px 0 0; color: var(--err); font-size: 12px; }
+.compact-range-error:empty { display: none; }
+.anchored-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+}
+.anchored-popover:popover-open { animation: compact-enter 180ms ease-out; }
+@keyframes compact-enter { from { opacity: 0; transform: translateY(4px); } }

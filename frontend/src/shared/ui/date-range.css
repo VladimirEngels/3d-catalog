@@ -1,0 +1,30 @@
+.date-range-trigger {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 6px 10px;
+  color: var(--text); background: var(--surface-secondary); border: 1px solid var(--border);
+  border-radius: 8px; font-size: 13px; text-align: start; cursor: pointer;
+}
+.date-range-trigger .icon { width: 15px; height: 15px; flex: none; }
+.date-range-trigger .icon:last-child { margin-inline-start: auto; width: 11px; height: 11px; }
+.date-range-panel { width: 316px; font-size: 13px; }
+.date-range-panel header, .date-range-panel footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.date-range-panel header strong { font-size: 15px; }
+.date-range-panel button { cursor: pointer; }
+.date-range-close { font-size: 20px; line-height: 1; padding: 4px; }
+.date-range-presets { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 12px; }
+.date-range-panel .btn.small { min-height: 30px; padding: 5px 8px; font-size: 12px; }
+.date-range-month {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 3px;
+  align-items: center; border-top: 1px solid var(--border); padding: 8px 0 5px;
+}
+.date-range-month select, .date-range-month button { background: transparent; border: 0; color: var(--text); padding: 5px; }
+.date-range-month select option { background: var(--surface); }
+.date-range-month button { padding-inline: 9px; }
+.date-range-days { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 2px; text-align: center; }
+.date-range-week { padding: 5px 0; color: var(--text-muted); font-size: 11px; }
+.date-range-days button { min-height: 30px; border-radius: 5px; color: var(--text); transition: background-color 130ms; }
+.date-range-days button:is(:hover,.in-range) { background: var(--accent-soft); }
+.date-range-days button[aria-pressed="true"] { background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
+.date-range-fields { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+.date-range-preview { color: var(--text-muted); font-size: 12px; padding-bottom: 5px; }
+.date-range-fields input { font-size: 12px; }
+.date-range-panel footer { justify-content: flex-end; margin-top: 10px; }
