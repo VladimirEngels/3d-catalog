@@ -93,7 +93,13 @@ export interface SystemStats {
   teams: number;
   newTeams: number;
   diskBytes: number;
+  models: number;
   jobs: number;
+  doneJobs: number;
+  errors: { reason: string; count: number }[];
+  queue: { queued: number; running: number; oldestSeconds: number | null; worker: boolean };
+  storageAvailable: boolean;
+  storageTeams: { name: string; bytes: number }[];
   failedJobs: number;
   jobsByDay: DayCount[];
 }
@@ -107,6 +113,7 @@ export interface AdminUser {
   createdAt: string;
   teamCount: number;
   lastLogin: string | null;
+  avatarRevision: string | null;
 }
 
 export interface AdminTeam {
@@ -115,6 +122,7 @@ export interface AdminTeam {
   isBlocked: boolean;
   createdAt: string;
   ownerEmails: string[];
+  ownerNames: string[];
   memberCount: number;
   modelCount: number;
   diskBytes: number;
@@ -127,34 +135,42 @@ export interface PagedList<T> {
   pageSize: number;
 }
 
+export interface AdminCounts { total: number; active: number; blocked: number }
+export interface AdminAudit {
+  id: number;
+  action: "login" | "block" | "unblock";
+  createdAt: string;
+  targetKind: "user" | "team";
+  targetLabel: string;
+  targetId: number;
+  actorName: string | null;
+  reason: string | null;
+}
+export interface AdminDetails {
+  memberships: { id: number; name: string; email?: string; avatarRevision?: string | null; role: "viewer" | "member" | "owner" }[];
+  audit: AdminAudit[];
+}
+
+export function getAdminDetails<T extends AdminUser | AdminTeam>(kind: "users" | "teams", id: number): Promise<T & AdminDetails> {
+  return request("GET", `/admin/${kind}/${id}`);
+}
+
+export function getAdminAudit(params: URLSearchParams): Promise<PagedList<AdminAudit> & { actors: { id: number; name: string }[] }> {
+  return request("GET", `/admin/audit?${params}`);
+}
+
 export function getSystemStats(days: string): Promise<SystemStats> {
   return request("GET", `/admin/stats?days=${days}`);
 }
 
-function listQuery(query: string, status: string, page: number): string {
-  return new URLSearchParams({ q: query.trim(), status, page: String(page) }).toString();
+export function getAdminUsers(params: URLSearchParams): Promise<PagedList<AdminUser> & { counts: AdminCounts }> {
+  return request("GET", `/admin/users?${params}`);
 }
 
-export function getAdminUsers(
-  query: string,
-  status: string,
-  page: number,
-): Promise<PagedList<AdminUser>> {
-  return request("GET", `/admin/users?${listQuery(query, status, page)}`);
+export function getAdminTeams(params: URLSearchParams): Promise<PagedList<AdminTeam> & { counts: AdminCounts }> {
+  return request("GET", `/admin/teams?${params}`);
 }
 
-export function getAdminTeams(
-  query: string,
-  status: string,
-  page: number,
-): Promise<PagedList<AdminTeam>> {
-  return request("GET", `/admin/teams?${listQuery(query, status, page)}`);
-}
-
-export function setUserBlocked(userId: number, blocked: boolean): Promise<void> {
-  return request("PATCH", `/admin/users/${userId}`, { blocked });
-}
-
-export function setTeamBlocked(teamId: number, blocked: boolean): Promise<void> {
-  return request("PATCH", `/admin/teams/${teamId}`, { blocked });
+export function setAdminBlocked(kind: "users" | "teams", id: number, blocked: boolean, reason?: string): Promise<void> {
+  return request("PATCH", `/admin/${kind}/${id}`, { blocked, reason });
 }
