@@ -69,6 +69,19 @@ docker compose up -d --build app
 `psql -v ON_ERROR_STOP=1 -f backend/migrations/001-collection-visibility.sql` с параметрами
 подключения своей базы. Миграция сохраняет прежние коллекции общими.
 
+### Обновление базы для фотографий профиля
+
+Для уже существующей базы примените миграцию перед запуском новой сборки.
+При создании базы с нуля таблица фотографий создаётся из `backend/schema.sql`.
+
+```powershell
+docker compose up -d --wait db
+Get-Content -Raw backend/migrations/002-user-avatars.sql | docker compose exec -T db psql -U catalog -d catalog_3d -v ON_ERROR_STOP=1
+docker compose up -d --build app
+```
+
+Для локального PostgreSQL выполните тот же файл через `psql -v ON_ERROR_STOP=1 -f backend/migrations/002-user-avatars.sql`.
+
 ## Резервное копирование в Windows
 
 Сценарий `docker/backup.ps1` создаёт копию базы PostgreSQL и файлов моделей

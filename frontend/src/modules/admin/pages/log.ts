@@ -1,4 +1,5 @@
 import { can, getSession } from "@shared/session";
+import { accountName, userAvatar } from "@shared/ui/avatar";
 import { h } from "@shared/ui/dom";
 import { errorText } from "@shared/ui/form";
 import { formatMoment } from "@shared/ui/format";
@@ -109,7 +110,9 @@ function render(data: LogResponse): void {
         "tr",
         {},
         h("td", { class: "muted" }, formatMoment(item.createdAt)),
-        h("td", {}, item.userName),
+        h("td", {}, h("span", { class: "account-inline" },
+          userAvatar({ id: item.userId, name: item.userName, avatarRevision: item.avatarRevision }, "", team.teamId),
+          accountName({ id: item.userId, name: item.userName }))),
         h("td", {}, h("span", { class: "badge" }, ACTION_NAMES[item.action] ?? item.action)),
         h("td", { class: "file-name" }, item.details ?? "—"),
       ),

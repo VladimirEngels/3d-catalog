@@ -8,6 +8,7 @@ export interface MemberRow {
   email: string;
   role: Role;
   joined_at: Date;
+  avatar_revision: string | null;
 }
 
 export interface InvitationRow {
@@ -58,9 +59,10 @@ export async function getTeamName(teamId: number): Promise<string | undefined> {
 
 export async function listMembers(teamId: number): Promise<MemberRow[]> {
   const result = await db.query<MemberRow>(
-    `SELECT u.id AS user_id, u.name, u.email, m.role, m.joined_at
+    `SELECT u.id AS user_id, u.name, u.email, m.role, m.joined_at, av.revision AS avatar_revision
      FROM team_members m
      JOIN users u ON u.id = m.user_id
+     LEFT JOIN user_avatars av ON av.user_id = u.id
      WHERE m.team_id = $1
      ORDER BY m.joined_at, u.name`,
     [teamId],

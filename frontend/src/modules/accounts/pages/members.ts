@@ -1,4 +1,5 @@
 import { can, getSession } from "@shared/session";
+import { accountName, userAvatar } from "@shared/ui/avatar";
 import { confirmAction, showMessage } from "@shared/ui/dialog";
 import { h } from "@shared/ui/dom";
 import { createInput, errorText, field } from "@shared/ui/form";
@@ -50,13 +51,8 @@ function formatDate(value: string): string {
   return new Date(value).toLocaleDateString("ru-RU");
 }
 
-function getInitials(name: string): string {
-  const words = name.split(" ");
-  const second = words.length > 1 ? words[1].charAt(0) : "";
-  return (words[0].charAt(0) + second).toUpperCase();
-}
-
 function buildMemberRow(member: TeamMember): HTMLElement {
+  const identity = { id: member.userId, name: member.name, avatarRevision: member.avatarRevision };
   const isMe = member.userId === session.user.id;
   const select = buildRoleSelect(ROLE_LABELS, member.role);
 
@@ -100,8 +96,8 @@ function buildMemberRow(member: TeamMember): HTMLElement {
       h(
         "div",
         { class: "person" },
-        h("div", { class: "avatar" }, getInitials(member.name)),
-        h("div", {}, isMe ? `${member.name} (вы)` : member.name, h("small", {}, member.email)),
+        userAvatar(identity, "avatar", team.teamId),
+        h("div", {}, accountName(identity), isMe ? " (вы)" : null, h("small", {}, member.email)),
       ),
     ),
     h("td", {}, select),

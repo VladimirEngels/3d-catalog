@@ -1,5 +1,6 @@
 import { can, roleName, switchTeam, type Action, type Session } from "@shared/session";
 import { h } from "./dom";
+import { accountName, initials, userAvatar } from "./avatar";
 import { icon, type IconName } from "./icons";
 import "../styles/sidebar.css";
 
@@ -35,10 +36,6 @@ function glyph(name: IconName): SVGSVGElement {
   return element;
 }
 
-function initials(name: string): string {
-  return name.replace(/[«»]/g, "").trim().split(/\s+/).slice(0, 2).map((word) => word.charAt(0)).join("").toUpperCase();
-}
-
 function popoverButton(id: string, label: string, ...children: Node[]): HTMLElement {
   return h("button", {
     type: "button", class: "sidebar-switch", "aria-label": label, popovertarget: id,
@@ -55,27 +52,39 @@ function buildTeamSwitch(session: Session): HTMLElement {
   button.classList.add("team-switch");
   button.dataset.hint = name;
   const menu = h("div", { class: "sidebar-popover team-menu", id: "sidebar-teams", popover: "auto", "aria-label": "Доступные каталоги" });
-  for (const team of session.teams) {
-    if (team.teamId === session.team?.teamId) continue;
-    const link = h("a", { href: "#" }, glyph("team"), h("span", {}, team.teamName));
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      switchTeam(team.teamId);
-    });
-    menu.append(link);
+  function fillMenu(): void {
+    menu.replaceChildren();
+    for (const team of session.teams) {
+      if (team.teamId === session.team?.teamId) continue;
+      const link = h("a", { href: "#" }, glyph("team"), h("span", {}, team.teamName));
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        switchTeam(team.teamId);
+      });
+      menu.append(link);
+    }
+    menu.append(h("a", { href: "/pages/profile.html?newTeam" }, glyph("plus"), "Новая команда"));
   }
-  menu.append(h("a", { href: "/pages/profile.html?newTeam" }, glyph("plus"), "Новая команда"));
+  fillMenu();
+  window.addEventListener("team-memberships", fillMenu);
   return h("div", { class: "sidebar-workspace" }, button, menu);
 }
 
 function buildProfile(session: Session): HTMLElement {
   const name = session.user.name;
   const button = popoverButton("sidebar-profile", "Мой аккаунт. " + name,
-    h("span", { class: "sidebar-avatar", "aria-hidden": "true" }, initials(name)),
-    h("span", { class: "sidebar-copy" }, h("strong", { class: "sidebar-ellipsis" }, name), h("span", {}, "Мой аккаунт")),
+    userAvatar(session.user, "sidebar-avatar"),
+    h("span", { class: "sidebar-copy" }, accountName(session.user, "strong", "sidebar-ellipsis"), h("span", {}, "Мой аккаунт")),
     h("span", { class: "sidebar-copy sidebar-end" }, glyph("more")));
   button.classList.add("sidebar-profile-trigger");
   button.dataset.hint = name;
+  window.addEventListener("account-identity", (event) => {
+    const identity = (event as CustomEvent<{ id: number; name: string }>).detail;
+    if (identity.id === session.user.id) {
+      button.setAttribute("aria-label", "Мой аккаунт. " + identity.name);
+      button.dataset.hint = identity.name;
+    }
+  });
   const profile = h("a", { href: "/pages/profile.html" }, glyph("users"),
     h("span", {}, "Мой аккаунт", session.invitationCount > 0
       ? h("small", {}, `Приглашения: ${session.invitationCount}`) : null));

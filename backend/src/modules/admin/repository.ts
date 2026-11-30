@@ -15,6 +15,8 @@ export interface LogRow {
   action: string;
   details: string | null;
   user_name: string;
+  user_id: number;
+  avatar_revision: string | null;
   total: string;
 }
 
@@ -46,9 +48,11 @@ export async function listTeamLog(teamId: number, filters: LogFilters): Promise<
   }
 
   const result = await db.query<LogRow>(
-    `SELECT l.id, l.created_at, l.action, l.details, u.name AS user_name, count(*) OVER () AS total
+    `SELECT l.id, l.created_at, l.action, l.details, u.name AS user_name, u.id AS user_id,
+            av.revision AS avatar_revision, count(*) OVER () AS total
      FROM action_log l
      JOIN users u ON u.id = l.user_id
+     LEFT JOIN user_avatars av ON av.user_id = u.id
      WHERE ${conditions.join(" AND ")}
      ORDER BY l.created_at DESC, l.id DESC
      LIMIT ${param(filters.limit)} OFFSET ${param(filters.offset)}`,

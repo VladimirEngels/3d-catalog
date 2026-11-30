@@ -17,6 +17,20 @@ export function changePassword(currentPassword: string, newPassword: string): Pr
   return request<void>("POST", "/auth/change-password", { currentPassword, newPassword });
 }
 
+export function updateProfile(name: string): Promise<{ name: string }> {
+  return request("PATCH", "/me", { name });
+}
+
+export function uploadAvatar(file: File): Promise<{ avatarRevision: string }> {
+  const body = new FormData();
+  body.append("avatar", file);
+  return request("PUT", "/me/avatar", body);
+}
+
+export function removeAvatar(): Promise<void> {
+  return request("DELETE", "/me/avatar");
+}
+
 export type InviteRole = "viewer" | "member";
 
 export interface TeamMember {
@@ -25,6 +39,7 @@ export interface TeamMember {
   email: string;
   role: Role;
   joinedAt: string;
+  avatarRevision?: string | null;
 }
 
 export interface TeamInvitation {

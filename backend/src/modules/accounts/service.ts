@@ -4,6 +4,7 @@ import { log } from "../../logger";
 import { hashPassword, verifyPassword } from "./passwords";
 import * as repository from "./repository";
 import type { UserRow } from "./repository";
+import { avatarRevision } from "./avatar";
 import { isValidEmail, normalizeEmail, readText } from "../../validation";
 
 const SESSION_DAYS = 7;
@@ -109,10 +110,11 @@ export async function changePassword(
 }
 
 export async function getMe(user: UserRow) {
-  const memberships = await repository.findMemberships(user.id);
-  const invitationCount = await repository.countInvitations(user.email);
+  const [memberships, invitationCount, revision] = await Promise.all([
+    repository.findMemberships(user.id), repository.countInvitations(user.email), avatarRevision(user.id),
+  ]);
   return {
-    user: { id: user.id, name: user.name, email: user.email, isAdmin: user.is_system_admin },
+    user: { id: user.id, name: user.name, email: user.email, isAdmin: user.is_system_admin, avatarRevision: revision },
     teams: memberships.map((m) => ({ teamId: m.team_id, teamName: m.team_name, role: m.role })),
     invitationCount,
   };

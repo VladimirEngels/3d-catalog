@@ -1,3 +1,5 @@
+import "./compact-controls.css";
+
 export function anchorPopover(trigger: HTMLElement, panel: HTMLElement, side: "left" | "below" = "below"): () => void {
   panel.setAttribute("popover", "auto");
   panel.classList.add("anchored-popover");

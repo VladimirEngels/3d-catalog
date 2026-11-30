@@ -62,6 +62,7 @@ teamsRouter.get(
         email: m.email,
         role: m.role,
         joinedAt: m.joined_at,
+        avatarRevision: m.avatar_revision,
       })),
     );
   },

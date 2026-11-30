@@ -52,6 +52,8 @@ adminRouter.get("/teams/:teamId/log", requireAuth, requireTeamRole("owner"), asy
       action: row.action,
       details: row.details,
       userName: row.user_name,
+      userId: row.user_id,
+      avatarRevision: row.avatar_revision,
     })),
     total: rows.length > 0 ? Number(rows[0].total) : 0,
     page,

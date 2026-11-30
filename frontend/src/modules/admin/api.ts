@@ -6,6 +6,8 @@ export interface LogItem {
   action: string;
   details: string | null;
   userName: string;
+  userId: number;
+  avatarRevision?: string | null;
 }
 
 export interface LogResponse {

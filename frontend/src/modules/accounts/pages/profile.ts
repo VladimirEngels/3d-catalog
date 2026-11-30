@@ -1,138 +1,192 @@
-import { getSession, roleName } from "@shared/session";
-import { ApiError } from "@shared/api/http";
-import { confirmAction, showMessage } from "@shared/ui/dialog";
+import { getSession, rememberTeam, roleName, switchTeam } from "@shared/session";
+import type { TeamMembership, User } from "@shared/api/types";
+import { accountName, initials, publishIdentity, type AccountIdentity } from "@shared/ui/avatar";
 import { h } from "@shared/ui/dom";
-import { createInput, errorText, field } from "@shared/ui/form";
-import { mountLayout, pageHead } from "@shared/ui/layout";
-import type { TeamMembership } from "@shared/api/types";
-import { changePassword, leaveTeam } from "../api";
-import { openCreateTeamDialog } from "../components/create-team";
+import { errorText } from "@shared/ui/form";
+import { icon, type IconName } from "@shared/ui/icons";
+import { mountLayout } from "@shared/ui/layout";
+import { anchorPopover } from "@shared/ui/popover";
+import { createTeam, leaveTeam, updateProfile } from "../api";
 import { showInvitationList } from "../components/invitation-list";
-import "../accounts.css";
+import { profileDialog } from "../components/profile-dialog";
+import { openPasswordDialog } from "../components/profile-password";
+import { profilePhoto } from "../components/profile-photo";
+import "../profile.css";
 
-const main = await mountLayout("");
 const session = await getSession();
+const main = await mountLayout("profile", session.user.isAdmin ? "admin" : "team");
+const user = session.user;
+function button(label: string, click: () => void, className = "btn", glyph?: IconName): HTMLButtonElement {
+  const element = h("button", { type: "button", class: className }, glyph ? icon(glyph) : null, label) as HTMLButtonElement;
+  element.addEventListener("click", click);
+  return element;
+}
+function title(label: string, glyph: IconName, suffix?: HTMLElement): HTMLElement {
+  return h("h2", {}, icon(glyph), label, suffix ?? null);
+}
+function card(...content: HTMLElement[]): HTMLElement {
+  return h("section", { class: "profile-card" }, ...content);
+}
+const status = h("p", { class: "profile-status", role: "status" });
+function report(message: string): void { status.textContent = message; }
 
-const currentInput = createInput({
-  type: "password",
-  required: "",
-  autocomplete: "current-password",
-});
-const newInput = createInput({
-  type: "password",
-  required: "",
-  minlength: "8",
-  autocomplete: "new-password",
-});
-const repeatInput = createInput({ type: "password", required: "", autocomplete: "new-password" });
-const errorBox = h("div", { class: "err-text", role: "alert" });
-const successBox = h("div", { class: "success-text", role: "status" });
+function updateIdentity(patch: Partial<Pick<User, "name" | "avatarRevision">>): void {
+  Object.assign(user, patch);
+  publishIdentity(user);
+}
+const teamsLabel = h("span", { class: "profile-muted" });
+const currentTeam = h("div", { class: "profile-current-team" });
+const intro = card(h("div", { class: "profile-account" },
+  profilePhoto(user, (avatarRevision, message) => { updateIdentity({ avatarRevision }); report(message); }),
+  h("div", { class: "profile-who" }, accountName(user, "h2"), h("p", {}, user.email), teamsLabel), currentTeam));
+intro.classList.add("profile-intro");
 
-const passwordForm = h(
-  "form",
-  { class: "profile-section" },
-  h("h3", { class: "chart-title" }, "Смена пароля"),
-  field("Текущий пароль", currentInput),
-  field("Новый пароль", newInput, "Не короче 8 символов"),
-  field("Новый пароль ещё раз", repeatInput),
-  errorBox,
-  successBox,
-  h(
-    "div",
-    { class: "form-actions" },
-    h("button", { class: "btn primary", type: "submit" }, "Сохранить"),
-  ),
-);
-
-passwordForm.addEventListener("submit", async (event) => {
+const displayName = h("input", { type: "text", value: user.name, maxlength: "100", required: "",
+  autocomplete: "nickname", "aria-label": "Отображаемое имя" }) as HTMLInputElement;
+const email = h("input", { type: "email", value: user.email, readonly: "", autocomplete: "email", "aria-label": "Электронная почта" });
+const nameError = h("p", { class: "profile-error", role: "alert" });
+const save = h("button", { class: "btn primary", type: "submit" }, "Сохранить изменения") as HTMLButtonElement;
+const cancel = button("Отмена", () => { displayName.value = user.name; nameError.textContent = ""; syncForm(); });
+let savingName = false;
+function syncForm(): void {
+  const dirty = displayName.value.trim() !== user.name || displayName.value !== user.name;
+  save.disabled = savingName || !displayName.value.trim() || displayName.value.trim() === user.name;
+  cancel.hidden = !dirty;
+  cancel.disabled = savingName;
+  displayName.readOnly = savingName;
+  const invalid = dirty && !displayName.value.trim();
+  if (invalid) nameError.textContent = "Укажите отображаемое имя.";
+  displayName.setAttribute("aria-invalid", String(invalid));
+}
+const nameForm = h("form", { class: "profile-name-form" },
+  h("label", {}, "Отображаемое имя", displayName), nameError,
+  h("label", {}, "Электронная почта", h("span", { class: "profile-email" }, icon("mail"), email)),
+  h("div", { class: "profile-actions" }, cancel, save));
+displayName.addEventListener("input", () => { nameError.textContent = ""; syncForm(); });
+nameForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  errorBox.textContent = "";
-  successBox.textContent = "";
+  if (save.disabled) return;
+  savingName = true; syncForm(); nameError.textContent = "";
   try {
-    if (newInput.value !== repeatInput.value) {
-      throw new ApiError(400, "Новые пароли не совпадают");
-    }
-    await changePassword(currentInput.value, newInput.value);
-    (passwordForm as HTMLFormElement).reset();
-    successBox.textContent = "Пароль изменён. На других устройствах нужно войти заново";
-  } catch (error) {
-    errorBox.textContent = errorText(error);
+    const { name } = await updateProfile(displayName.value.trim());
+    displayName.value = name;
+    updateIdentity({ name });
+    report("Личные данные сохранены.");
+  } catch (cause) {
+    nameError.textContent = errorText(cause);
+  } finally {
+    savingName = false; syncForm();
   }
 });
+window.addEventListener("account-identity", (event) => {
+  const identity = (event as CustomEvent<AccountIdentity>).detail;
+  if (identity.id !== user.id) return;
+  if (displayName.value === user.name) displayName.value = identity.name;
+  Object.assign(user, identity);
+  syncForm();
+});
+syncForm();
 
-function buildTeamRow(team: TeamMembership): HTMLElement {
-  const leaveButton = h("button", { class: "btn link", type: "button" }, "Выйти из команды");
-  leaveButton.addEventListener("click", async () => {
-    const agreed = await confirmAction(
-      `Выйти из команды «${team.teamName}»?`,
-      "Вернуться можно будет только по новому приглашению.",
-      "Выйти",
-    );
-    if (!agreed) {
-      return;
-    }
-    try {
-      await leaveTeam(team.teamId);
-      location.reload();
-    } catch (error) {
-      showMessage("Не удалось выйти из команды", errorText(error));
-    }
-  });
+const change = button("Изменить", () => openPasswordDialog(change, user.email,
+  () => report("Пароль успешно изменён. На других устройствах нужно войти снова.")));
+const security = card(title("Безопасность", "lock"),
+  h("div", { class: "profile-security-row" }, h("span", { class: "profile-icon" }, icon("key")),
+    h("div", {}, h("strong", {}, "Пароль"), h("small", {}, "Управление паролем учётной записи")), change));
 
-  return h(
-    "li",
-    {},
-    h("div", { class: "invite-info" }, team.teamName, h("small", {}, roleName[team.role])),
-    leaveButton,
-  );
+const teamList = h("ul", { class: "profile-teams-list" });
+const teamCount = h("span", { class: "profile-muted" });
+const search = h("input", { type: "search", class: "profile-team-search", placeholder: "Найти команду…", "aria-label": "Найти команду" }) as HTMLInputElement;
+const notices = h("div");
+notices.hidden = true;
+const create = button("Создать", () => {
+  const input = h("input", { type: "text", required: "", maxlength: "100", placeholder: "Введите название команды",
+    "aria-label": "Название команды" }) as HTMLInputElement;
+  const { confirm } = profileDialog("Создать команду", "team", create, h("label", {}, "Название команды", input),
+    "Создать команду", async (close, error) => {
+      try {
+        const teamName = input.value.trim();
+        const { teamId } = await createTeam(teamName);
+        close();
+        if (!session.team) { switchTeam(teamId); return; }
+        session.teams.push({ teamId, teamName, role: "owner" });
+        updateTeams();
+        report("Команда создана.");
+      } catch (cause) { error.textContent = errorText(cause); }
+    });
+  confirm.disabled = true;
+  input.addEventListener("input", () => { confirm.disabled = !input.value.trim() || confirm.hasAttribute("aria-busy"); });
+}, "btn", "plus");
+const teamHeader = h("div", { class: "profile-teams-head" }, title("Мои команды", "users", teamCount), create);
+const teams = card(teamHeader, search, teamList);
+let disposeMenus: (() => void)[] = [];
+
+function teamRow(team: TeamMembership): HTMLElement {
+  const active = session.team?.teamId === team.teamId;
+  const jump = button("Перейти ↗", () => switchTeam(team.teamId), "profile-team-jump");
+  const trigger = button("", () => {}, "profile-team-more", "more");
+  trigger.setAttribute("aria-label", "Действия команды «" + team.teamName + "»");
+  const menu = h("div", { class: "profile-menu", "aria-label": "Действия команды" });
+  disposeMenus.push(anchorPopover(trigger, menu));
+  if (!active) menu.append(button("Перейти в команду", () => switchTeam(team.teamId), "", "team"));
+  if (team.role === "owner") {
+    const link = h("a", { href: "/pages/members.html" }, icon("users"), "Управление участниками");
+    link.addEventListener("click", () => rememberTeam(team.teamId));
+    menu.append(link);
+  }
+  menu.append(button("Выйти из команды", () => {
+    menu.hidePopover();
+    const content = h("p", {}, "Вернуться в команду можно будет по новому приглашению.");
+    profileDialog("Выйти из команды «" + team.teamName + "»?", "logout", trigger, content,
+      "Выйти из команды", async (close, error) => {
+        try {
+          await leaveTeam(team.teamId);
+          close();
+          session.teams = session.teams.filter(({ teamId }) => teamId !== team.teamId);
+          if (active) {
+            if (session.teams[0]) switchTeam(session.teams[0].teamId);
+            else location.href = "/pages/profile.html";
+            return;
+          }
+          updateTeams();
+          create.focus();
+          report("Вы вышли из команды.");
+        } catch (cause) { error.textContent = errorText(cause); }
+      });
+  }, "profile-danger", "logout"));
+  return h("li", {}, h("span", { class: "profile-team-avatar", "aria-hidden": "true" }, initials(team.teamName)),
+    h("div", {}, h("strong", {}, team.teamName), h("small", {}, roleName[team.role])),
+    active ? h("span", { class: "profile-muted" }, "Текущая") : jump, trigger);
 }
-
-const teamList = h("ul", { class: "issues" });
-for (const team of session.teams) {
-  teamList.append(buildTeamRow(team));
+function renderTeams(): void {
+  disposeMenus.forEach((dispose) => dispose());
+  disposeMenus = [];
+  const term = search.value.trim().toLowerCase();
+  const list = session.teams.filter(({ teamName }) => teamName.toLowerCase().includes(term))
+    .sort((a, b) => Number(b.teamId === session.team?.teamId) - Number(a.teamId === session.team?.teamId));
+  teamList.replaceChildren(...list.map(teamRow));
+  if (!list.length) teamList.append(h("li", { class: "profile-muted" },
+    term ? "Команды не найдены" : "Вы пока не состоите ни в одной команде"));
 }
-
-const newTeamButton = h("button", { class: "btn full-button", type: "button" }, "Создать команду");
-newTeamButton.addEventListener("click", openCreateTeamDialog);
-
-const invitationsPanel = h("div", { class: "panel" });
-invitationsPanel.hidden = true;
-
-main.append(
-  pageHead("Профиль"),
-  h(
-    "div",
-    { class: "cols-even profile-grid" },
-    h(
-      "div",
-      { class: "panel" },
-      h("h3", { class: "chart-title" }, "Учётная запись"),
-      field("Имя", createInput({ type: "text", readonly: "", value: session.user.name })),
-      field(
-        "Электронная почта",
-        createInput({ type: "email", readonly: "", value: session.user.email }),
-      ),
-      passwordForm,
-    ),
-    h(
-      "div",
-      {},
-      invitationsPanel,
-      h(
-        "div",
-        { class: "panel" },
-        h("h3", { class: "chart-title" }, "Мои команды"),
-        session.teams.length > 0
-          ? teamList
-          : h("div", { class: "hint" }, "Вы пока не состоите ни в одной команде"),
-        newTeamButton,
-      ),
-    ),
-  ),
-);
-
-await showInvitationList(invitationsPanel);
-
-if (location.search.includes("newTeam")) {
-  openCreateTeamDialog();
+function updateTeams(): void {
+  const count = session.teams.length;
+  const word = new Intl.PluralRules("ru-RU").select(count);
+  teamsLabel.textContent = count + " " + (word === "one" ? "команда" : word === "few" ? "команды" : "команд");
+  teamCount.textContent = String(count);
+  search.hidden = count <= 6;
+  if (search.hidden) search.value = "";
+  currentTeam.replaceChildren(h("small", {}, "Текущее рабочее пространство"),
+    h("div", {}, h("strong", {}, session.team?.teamName ?? "Команда не выбрана"),
+      session.team ? h("span", { class: "profile-role" }, roleName[session.team.role]) : null));
+  renderTeams();
+  window.dispatchEvent(new Event("team-memberships"));
 }
+search.addEventListener("input", renderTeams);
+updateTeams();
+
+main.append(h("div", { class: "profile-page" },
+  h("header", { class: "profile-heading" }, h("h1", {}, "Профиль"), h("p", {}, "Управление учётной записью и командами")),
+  intro, h("div", { class: "profile-columns" },
+    h("div", { class: "profile-stack" }, card(title("Личные данные", "person"), nameForm), security),
+    h("div", { class: "profile-stack" }, teams, notices)), status));
+void showInvitationList(notices);
+if (new URLSearchParams(location.search).has("newTeam")) create.click();

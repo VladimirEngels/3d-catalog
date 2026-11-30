@@ -3,6 +3,12 @@ import { requireAuth, SESSION_COOKIE } from "../../middleware/auth";
 import { findUserBySession } from "./repository";
 import * as service from "./service";
 import { limitLogin } from "./login-limit";
+import multer from "multer";
+import { AppError } from "../../errors";
+import { db } from "../../db";
+import { readId, readText } from "../../validation";
+import { requireTeamRole } from "../../middleware/team-access";
+import { AVATAR_UPLOAD_LIMIT, avatarImage, deleteAvatar, saveAvatar } from "./avatar";
 
 export const accountsRouter = Router();
 
@@ -49,4 +55,35 @@ accountsRouter.post("/auth/change-password", requireAuth, async (req, res) => {
 
 accountsRouter.get("/me", requireAuth, async (_req, res) => {
   res.json(await service.getMe(res.locals.user));
+});
+
+accountsRouter.patch("/me", requireAuth, async (req, res) => {
+  const name = readText(req.body?.name).trim();
+  if (!name || name.length > 100) throw new AppError(400, "Укажите имя длиной до 100 символов");
+  await db.query("UPDATE users SET name = $1 WHERE id = $2", [name, res.locals.user.id]);
+  res.json({ name });
+});
+
+const avatarUpload = multer({ limits: { fileSize: AVATAR_UPLOAD_LIMIT, files: 1, fields: 0, parts: 2 } }).single("avatar");
+accountsRouter.put("/me/avatar", requireAuth, (req, res, next) => {
+  avatarUpload(req, res, (error) => {
+    next(error instanceof multer.MulterError ? new AppError(400, "Загрузите одно изображение размером до 5 МБ") : error);
+  });
+}, async (req, res) => {
+  res.json({ avatarRevision: await saveAvatar(res.locals.user.id, req.file?.buffer) });
+});
+accountsRouter.delete("/me/avatar", requireAuth, async (_req, res) => {
+  await deleteAvatar(res.locals.user.id);
+  res.status(204).end();
+});
+function sendAvatar(res: Response, image: Buffer | undefined): void {
+  res.set("Cache-Control", "private, no-store");
+  if (!image) throw new AppError(404, "Фото не найдено");
+  res.set("X-Content-Type-Options", "nosniff").type("image/webp").send(image);
+}
+accountsRouter.get("/me/avatar", requireAuth, async (_req, res) => {
+  sendAvatar(res, await avatarImage(res.locals.user.id));
+});
+accountsRouter.get("/teams/:teamId/avatars/:userId", requireAuth, requireTeamRole("viewer"), async (req, res) => {
+  sendAvatar(res, await avatarImage(readId(req.params.userId), res.locals.team.id, res.locals.team.role === "owner"));
 });
