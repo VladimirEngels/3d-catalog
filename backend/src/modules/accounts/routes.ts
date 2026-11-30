@@ -1,5 +1,5 @@
 import { Router, type Response } from "express";
-import { requireAuth, SESSION_COOKIE } from "../../middleware/auth";
+import { requireAuth, requireSystemAdmin, SESSION_COOKIE } from "../../middleware/auth";
 import { findUserBySession } from "./repository";
 import * as service from "./service";
 import { limitLogin } from "./login-limit";
@@ -7,8 +7,10 @@ import multer from "multer";
 import { AppError } from "../../errors";
 import { db } from "../../db";
 import { readId, readText } from "../../validation";
+import { saveAppearance } from "./appearance";
 import { requireTeamRole } from "../../middleware/team-access";
 import { AVATAR_UPLOAD_LIMIT, avatarImage, deleteAvatar, saveAvatar } from "./avatar";
+import { provisionDemoCatalog } from "./demo-catalog";
 
 export const accountsRouter = Router();
 
@@ -26,6 +28,10 @@ async function sendMe(res: Response, token: string, status: number): Promise<voi
 accountsRouter.post("/auth/register", async (req, res) => {
   const { email, password, name } = req.body ?? {};
   const token = await service.register(email, password, name);
+  if (process.env.DEMO_CATALOG === "1") {
+    const user = await findUserBySession(service.hashToken(token));
+    if (user) await provisionDemoCatalog(user);
+  }
   setSessionCookie(res, token);
   await sendMe(res, token, 201);
 });
@@ -50,6 +56,21 @@ accountsRouter.post("/auth/change-password", requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body ?? {};
   const token = await service.changePassword(res.locals.user.id, currentPassword, newPassword);
   setSessionCookie(res, token);
+  res.status(204).end();
+});
+
+accountsRouter.get("/appearance/bootstrap.js", async (req, res) => {
+  const token: unknown = req.cookies[SESSION_COOKIE];
+  const user = typeof token === "string" ? await findUserBySession(service.hashToken(token)) : undefined;
+  res.set({ "Cross-Origin-Resource-Policy": "same-origin", "X-Content-Type-Options": "nosniff" });
+  const appearance = JSON.stringify(user?.appearance ?? null).replace(/</g, "\\u003c");
+  res.type("application/javascript").send(`window.siteSettings.bindAccount(${user?.id ?? "null"}, ${appearance});`);
+});
+
+accountsRouter.patch("/me/appearance", requireAuth, async (req, res) => {
+  const id = res.locals.user.id;
+  if (req.body?.accountId !== id) throw new AppError(409, "Учётная запись изменилась. Обновите страницу.");
+  await saveAppearance(id, req.body?.changes);
   res.status(204).end();
 });
 
@@ -85,5 +106,10 @@ accountsRouter.get("/me/avatar", requireAuth, async (_req, res) => {
   sendAvatar(res, await avatarImage(res.locals.user.id));
 });
 accountsRouter.get("/teams/:teamId/avatars/:userId", requireAuth, requireTeamRole("viewer"), async (req, res) => {
-  sendAvatar(res, await avatarImage(readId(req.params.userId), res.locals.team.id, res.locals.team.role === "owner"));
+  sendAvatar(res, await avatarImage(readId(req.params.userId), res.locals.team.id,
+    res.locals.team.role === "owner" ? res.locals.user.id : null));
+});
+
+accountsRouter.get("/admin/users/:userId/avatar", requireAuth, requireSystemAdmin, async (req, res) => {
+  sendAvatar(res, await avatarImage(readId(req.params.userId)));
 });

@@ -1,3 +1,4 @@
+import { modelVisibleTo, type ModelVisibility } from "../catalog/model-access";
 import type { PoolClient } from "pg";
 import { db } from "../../db";
 
@@ -15,17 +16,19 @@ export async function findDuplicate(
   client: PoolClient | typeof db,
   teamId: number,
   checksum: string,
+  userId: number,
 ): Promise<DuplicateRow | undefined> {
   const result = await client.query<DuplicateRow>(
     `SELECT m.id, m.name, u.name AS author_name, m.created_at, f.format, v.triangles_count,
-            v.preview_path IS NOT NULL AS has_preview
+            (SELECT current.preview_path IS NOT NULL FROM model_versions current WHERE current.model_id = m.id
+             ORDER BY current.version_number DESC LIMIT 1) AS has_preview
      FROM files f
      JOIN model_versions v ON v.id = f.version_id
      JOIN models m ON m.id = v.model_id
      JOIN users u ON u.id = m.author_id
-     WHERE m.team_id = $1 AND f.checksum = $2 AND f.job_id IS NULL
+     WHERE m.team_id = $1 AND f.checksum = $2 AND f.job_id IS NULL AND ${modelVisibleTo("m", "$3")}
      LIMIT 1`,
-    [teamId, checksum],
+    [teamId, checksum, userId],
   );
   return result.rows[0];
 }
@@ -40,10 +43,11 @@ export async function insertModel(
   authorId: number,
   name: string,
   description: string | null,
+  visibility: ModelVisibility,
 ): Promise<number> {
   const result = await client.query<{ id: number }>(
-    "INSERT INTO models (team_id, author_id, name, description) VALUES ($1, $2, $3, $4) RETURNING id",
-    [teamId, authorId, name, description],
+    "INSERT INTO models (team_id, author_id, name, description, visibility) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    [teamId, authorId, name, description, visibility],
   );
   return result.rows[0].id;
 }
@@ -56,12 +60,14 @@ export interface NewVersion {
   vertices: number;
   hasSkeleton: boolean;
   size: [number, number, number];
+  frontZ: number;
+  orientation: string;
 }
 
 export async function insertVersion(client: PoolClient, version: NewVersion): Promise<number> {
   const result = await client.query<{ id: number }>(
-    `INSERT INTO model_versions (model_id, version_number, comment, triangles_count, vertices_count, has_skeleton, size_x, size_y, size_z)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO model_versions (model_id, version_number, comment, triangles_count, vertices_count, has_skeleton, size_x, size_y, size_z, front_z, orientation)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      RETURNING id`,
     [
       version.modelId,
@@ -73,6 +79,8 @@ export async function insertVersion(client: PoolClient, version: NewVersion): Pr
       version.size[0],
       version.size[1],
       version.size[2],
+      version.frontZ,
+      version.orientation,
     ],
   );
   return result.rows[0].id;
@@ -164,37 +172,12 @@ export async function addToCollection(
   ]);
 }
 
-export async function logAction(
-  client: PoolClient,
-  userId: number,
-  teamId: number,
-  action: "create" | "update",
-  details: string,
-): Promise<void> {
-  await client.query(
-    "INSERT INTO action_log (user_id, team_id, action, details) VALUES ($1, $2, $3, $4)",
-    [userId, teamId, action, details],
-  );
-}
-
-export async function findModelForVersion(
-  client: PoolClient,
-  teamId: number,
-  modelId: number,
-): Promise<{ author_id: number; name: string } | undefined> {
-  const result = await client.query<{ author_id: number; name: string }>(
-    "SELECT author_id, name FROM models WHERE id = $1 AND team_id = $2",
-    [modelId, teamId],
-  );
-  return result.rows[0];
-}
-
-export async function getNextVersionNumber(client: PoolClient, modelId: number): Promise<number> {
-  const result = await client.query<{ next: number }>(
-    "SELECT COALESCE(max(version_number), 0) + 1 AS next FROM model_versions WHERE model_id = $1",
+export async function getLatestVersion(client: PoolClient, modelId: number) {
+  const result = await client.query<{ version_number: number }>(
+    "SELECT version_number FROM model_versions WHERE model_id = $1 ORDER BY version_number DESC LIMIT 1",
     [modelId],
   );
-  return result.rows[0].next;
+  return result.rows[0];
 }
 
 export async function removeAutoTags(client: PoolClient, modelId: number): Promise<void> {
@@ -208,27 +191,28 @@ export async function touchModel(client: PoolClient, modelId: number): Promise<v
 export interface PreviewTarget {
   version_id: number;
   author_id: number;
-  preview_path: string | null;
+  front_z: number;
   file_path: string;
 }
 
 export async function findPreviewTarget(
   teamId: number,
   modelId: number,
+  versionId: number,
+  userId: number,
+  client: PoolClient,
 ): Promise<PreviewTarget | undefined> {
-  const result = await db.query<PreviewTarget>(
-    `SELECT v.id AS version_id, m.author_id, v.preview_path,
+  const result = await client.query<PreviewTarget>(
+    `SELECT v.id AS version_id, m.author_id, v.front_z,
             (SELECT f.storage_path FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS file_path
      FROM models m
-     JOIN LATERAL (
-       SELECT * FROM model_versions WHERE model_id = m.id ORDER BY version_number DESC LIMIT 1
-     ) v ON true
-     WHERE m.id = $1 AND m.team_id = $2`,
-    [modelId, teamId],
+     JOIN model_versions v ON v.model_id = m.id AND v.id = $4
+     WHERE m.id = $1 AND m.team_id = $2 AND ${modelVisibleTo("m", "$3")}`,
+    [modelId, teamId, userId, versionId],
   );
   return result.rows[0];
 }
 
-export async function setPreviewPath(versionId: number, path: string): Promise<void> {
-  await db.query("UPDATE model_versions SET preview_path = $1 WHERE id = $2", [path, versionId]);
+export async function setPreview(client: PoolClient, versionId: number, path: string, frontZ: number): Promise<void> {
+  await client.query("UPDATE model_versions SET preview_path = $1, front_z = $2 WHERE id = $3", [path, frontZ, versionId]);
 }

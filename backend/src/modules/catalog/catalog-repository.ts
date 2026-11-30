@@ -2,7 +2,10 @@ import { db } from "../../db";
 import type { PoolClient } from "pg";
 import { calendarWhere, type readCalendarPeriod } from "../../calendar-period";
 
+import { modelVisibleTo, type ModelVisibility } from "./model-access";
+
 export interface CatalogFilters {
+  visibility: ModelVisibility | null;
   query: string;
   formats: string[];
   sourceOnly: boolean;
@@ -25,6 +28,7 @@ export interface CatalogFilters {
 }
 
 export interface CatalogRow {
+  visibility: ModelVisibility;
   id: number;
   name: string;
   author_name: string;
@@ -73,8 +77,9 @@ function escapeLike(text: string): string {
 }
 
 export async function listModels(teamId: number, filters: CatalogFilters, userId: number): Promise<CatalogRow[]> {
-  const params: unknown[] = [teamId];
-  const conditions = ["m.team_id = $1"];
+  const params: unknown[] = [teamId, userId];
+  const conditions = ["m.team_id = $1", modelVisibleTo("m", "$2")];
+  if (filters.visibility) conditions.push(`m.visibility = ${param(filters.visibility)}`);
 
   function param(value: unknown): string {
     params.push(value);
@@ -151,7 +156,7 @@ export async function listModels(teamId: number, filters: CatalogFilters, userId
   }
 
   const result = await db.query<CatalogRow>(
-    `SELECT m.id, m.name, u.name AS author_name, m.created_at, v.triangles_count,
+    `SELECT m.id, m.name, m.visibility, u.name AS author_name, m.created_at, v.triangles_count,
             v.preview_path IS NOT NULL AS has_preview, v.has_skeleton,
             EXISTS (SELECT 1 FROM textures t WHERE t.version_id = v.id) AS has_textures,
             (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS format,
@@ -173,14 +178,16 @@ export async function listModels(teamId: number, filters: CatalogFilters, userId
   return result.rows;
 }
 
-export async function getFacets(teamId: number) {
+export async function getFacets(teamId: number, userId: number, visibility: ModelVisibility | null) {
+  const scope = `m.team_id = $1 AND ${modelVisibleTo("m", "$2")} AND ($3::text IS NULL OR m.visibility = $3)`;
+  const args = [teamId, userId, visibility];
   const totals = await db.query<{ total: string; with_skeleton: string; with_textures: string }>(
     `SELECT count(*) AS total,
             count(*) FILTER (WHERE v.has_skeleton) AS with_skeleton,
             count(*) FILTER (WHERE EXISTS (SELECT 1 FROM textures t WHERE t.version_id = v.id)) AS with_textures
      FROM models m ${CURRENT_VERSION}
-     WHERE m.team_id = $1`,
-    [teamId],
+     WHERE ${scope}`,
+    args,
   );
   const formats = await db.query<{ format: string; count: string }>(
     `SELECT format, count(DISTINCT model_id) AS count
@@ -188,28 +195,28 @@ export async function getFacets(teamId: number) {
        SELECT f.format, m.id AS model_id
        FROM models m ${CURRENT_VERSION}
        JOIN files f ON f.version_id = v.id
-       WHERE m.team_id = $1
+       WHERE ${scope}
        UNION ALL
        SELECT f.format, m.id AS model_id
        FROM models m ${CURRENT_VERSION}
        JOIN conversion_jobs j ON j.version_id = v.id
        JOIN files f ON f.job_id = j.id
-       WHERE m.team_id = $1
+       WHERE ${scope}
      ) model_files
      GROUP BY format`,
-    [teamId],
+    args,
   );
   const authors = await db.query<{ id: number; name: string }>(
     `SELECT u.id, u.name FROM users u
      WHERE EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = $1 AND tm.user_id = u.id)
-        OR EXISTS (SELECT 1 FROM models m WHERE m.team_id = $1 AND m.author_id = u.id)
+        OR EXISTS (SELECT 1 FROM models m WHERE ${scope} AND m.author_id = u.id)
      ORDER BY u.name, u.id`,
-    [teamId],
+    args,
   );
   const tags = await db.query<{ name: string }>(
     `SELECT t.name FROM tags t WHERE t.team_id = $1 AND EXISTS (
       SELECT 1 FROM model_tags mt JOIN models m ON m.id = mt.model_id
-      WHERE mt.tag_id = t.id AND m.team_id = $1) ORDER BY t.name`, [teamId],
+      WHERE mt.tag_id = t.id AND ${scope}) ORDER BY t.name`, args,
   );
   return { totals: totals.rows[0], formats: formats.rows, authors: authors.rows, tags: tags.rows.map(({ name }) => name) };
 }
@@ -230,9 +237,9 @@ export interface StoredTextureRow {
 export async function findCurrentVersion(
   teamId: number,
   modelId: number,
-): Promise<{ id: number; preview_path: string | null } | undefined> {
-  const result = await db.query<{ id: number; preview_path: string | null }>(
-    `SELECT v.id, v.preview_path
+): Promise<{ id: number; preview_path: string | null; front_z: number; orientation: string | null } | undefined> {
+  const result = await db.query<{ id: number; preview_path: string | null; front_z: number; orientation: string | null }>(
+    `SELECT v.id, v.preview_path, v.front_z, v.orientation
      FROM models m ${CURRENT_VERSION}
      WHERE m.id = $1 AND m.team_id = $2`,
     [modelId, teamId],

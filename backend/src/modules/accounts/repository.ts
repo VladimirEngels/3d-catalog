@@ -7,6 +7,7 @@ export interface UserRow {
   name: string;
   is_system_admin: boolean;
   is_blocked: boolean;
+  appearance: Record<string, unknown> | null;
 }
 
 export interface MembershipRow {
@@ -100,5 +101,7 @@ export async function deleteExpiredSessions(): Promise<void> {
 }
 
 export async function logLogin(userId: number): Promise<void> {
-  await db.query("INSERT INTO action_log (user_id, action) VALUES ($1, 'login')", [userId]);
+  await db.query(`WITH session_event AS (INSERT INTO action_log (user_id, action) VALUES ($1, 'login'))
+    INSERT INTO system_audit (actor_id,action,target_kind,target_id,target_label)
+    SELECT id,'login','user',id,name FROM users WHERE id=$1 AND is_system_admin`, [userId]);
 }

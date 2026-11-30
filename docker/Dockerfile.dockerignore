@@ -8,6 +8,10 @@
 !backend/tsconfig.json
 !backend/src/
 !backend/src/**
+!backend/migrations/
+!backend/migrations/**
+!backend/demo-models/
+!backend/demo-models/**
 !frontend/
 !frontend/package.json
 !frontend/package-lock.json

@@ -4,6 +4,7 @@ CREATE TABLE users (
   password_hash varchar(255) NOT NULL,
   name varchar(100) NOT NULL CHECK (btrim(name) <> ''),
   is_system_admin boolean NOT NULL DEFAULT false,
+  appearance jsonb CHECK (jsonb_typeof(appearance) = 'object'),
   is_blocked boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id)
@@ -61,6 +62,7 @@ CREATE TABLE models (
   id serial,
   team_id integer NOT NULL,
   author_id integer NOT NULL,
+  visibility varchar(7) NOT NULL DEFAULT 'shared' CHECK (visibility IN ('shared', 'private')),
   name varchar(200) NOT NULL CHECK (btrim(name) <> ''),
   description text,
   source_url varchar(500),
@@ -81,6 +83,8 @@ CREATE TABLE model_versions (
   size_y real NOT NULL CHECK (size_y >= 0),
   size_z real NOT NULL CHECK (size_z >= 0),
   preview_path varchar(500),
+  front_z smallint NOT NULL DEFAULT 1 CHECK (front_z IN (-1, 1)),
+  orientation varchar(5),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (id),
   UNIQUE (model_id, version_number)
@@ -195,6 +199,7 @@ CREATE TABLE quality_issues (
 
 CREATE TABLE action_log (
   id serial,
+  model_id integer REFERENCES models(id) ON DELETE CASCADE,
   user_id integer NOT NULL,
   team_id integer,
   action varchar(30) NOT NULL CHECK (action IN ('login', 'create', 'update', 'delete', 'download', 'convert', 'invite')),
@@ -250,3 +255,17 @@ CREATE INDEX ON action_log (user_id);
 CREATE INDEX ON action_log (team_id);
 CREATE INDEX ON files (checksum);
 CREATE INDEX ON conversion_jobs (status);
+
+CREATE INDEX action_log_model_id_idx ON action_log (model_id);
+
+CREATE TABLE IF NOT EXISTS system_audit (
+  id serial PRIMARY KEY,
+  actor_id integer REFERENCES users(id) ON DELETE SET NULL,
+  action varchar(16) NOT NULL CHECK (action IN ('login', 'block', 'unblock')),
+  target_kind varchar(10) NOT NULL CHECK (target_kind IN ('user', 'team')),
+  target_id integer NOT NULL,
+  target_label text NOT NULL,
+  reason varchar(500),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS system_audit_latest_idx ON system_audit (created_at DESC, id DESC);

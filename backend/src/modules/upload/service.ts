@@ -1,12 +1,14 @@
-import { createHash } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { findModel, logModelAction } from "../catalog/model-repository";
+import { readModelVisibility } from "../catalog/model-access";
+import { createHash, randomUUID } from "node:crypto";
+import { copyFile, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { PoolClient } from "pg";
 
 import { join, posix } from "node:path";
 import { db, transaction } from "../../db";
 import { AppError } from "../../errors";
 import { log } from "../../logger";
-import type { Role } from "../../middleware/team-access";
+import { checkTeamRole, type Role } from "../../middleware/team-access";
 import { absolutePath, createVersionFolder, removeFolder } from "../../storage";
 import type { UserRow } from "../accounts/repository";
 import { readId, readText } from "../../validation";
@@ -37,10 +39,17 @@ export interface UploadRequest {
   tags: unknown;
   collectionId: unknown;
   collectionIds?: unknown;
+  visibility?: unknown;
+  frontZ?: unknown;
+}
+
+export function readFrontZ(value: unknown): number {
+  if (value === "1" || value === "-1") return Number(value);
+  throw new AppError(400, "Неверное направление модели");
 }
 
 interface PreparedVersion {
-  parsed: ParsedModel;
+  parsed: Awaited<ReturnType<typeof parseModel>>;
   fileName: string;
   format: string;
   checksum: string;
@@ -62,6 +71,7 @@ export async function inspectUpload(file: UploadedFile) {
       format: source.format, mainFile: source.fileName, triangles: parsed.triangles,
       vertices: parsed.vertices, materials: parsed.materials.length, textures,
       hasSkeleton: parsed.hasSkeleton, hasAnimations: parsed.hasAnimations, size: parsed.size,
+      orientation: parsed.orientation,
     };
   } finally {
     await rm(workFolder, { recursive: true, force: true });
@@ -70,8 +80,9 @@ export async function inspectUpload(file: UploadedFile) {
 
 async function storeFile<T>(
   teamId: number,
+  userId: number,
   file: UploadedFile,
-  writeToDatabase: (client: PoolClient, prepared: PreparedVersion) => Promise<T>,
+  writeToDatabase: (client: PoolClient, prepared: PreparedVersion, role: Role) => Promise<T>,
 ): Promise<T> {
   const workFolder = await mkdtemp(join(uploadTempFolder, "unpacked-"));
   try {
@@ -79,7 +90,7 @@ async function storeFile<T>(
     const parsed = await parseModel(source);
     const checksum = await calculateChecksum(source.path);
 
-    const duplicate = await repository.findDuplicate(db, teamId, checksum);
+    const duplicate = await repository.findDuplicate(db, teamId, checksum, userId);
     if (duplicate) {
       throw duplicateError(duplicate);
     }
@@ -99,7 +110,8 @@ async function storeFile<T>(
       return await transaction(async (client) => {
         await repository.lockTeam(client, teamId);
 
-        const lateDuplicate = await repository.findDuplicate(client, teamId, checksum);
+        const role = await checkTeamRole(teamId, userId, "member", client);
+        const lateDuplicate = await repository.findDuplicate(client, teamId, checksum, userId);
         if (lateDuplicate) {
           throw duplicateError(lateDuplicate);
         }
@@ -110,7 +122,7 @@ async function storeFile<T>(
           checksum,
           files: [mainFile, ...companions],
           textures,
-        });
+        }, role);
       });
     } catch (error) {
       await removeFolder(folder);
@@ -127,7 +139,8 @@ async function insertPreparedVersion(
   number: number,
   comment: string | null,
   prepared: PreparedVersion,
-): Promise<void> {
+  frontZ: number,
+): Promise<number> {
   const { parsed } = prepared;
   const versionId = await repository.insertVersion(client, {
     modelId,
@@ -137,6 +150,8 @@ async function insertPreparedVersion(
     vertices: parsed.vertices,
     hasSkeleton: parsed.hasSkeleton,
     size: parsed.size,
+    frontZ,
+    orientation: parsed.orientation,
   });
 
   for (const file of prepared.files) {
@@ -148,12 +163,15 @@ async function insertPreparedVersion(
   for (const material of parsed.materials) {
     await repository.insertMaterial(client, versionId, material.slice(0, 100));
   }
+  return versionId;
 }
 
 export async function addModel(user: UserRow, teamId: number, request: UploadRequest) {
   const name = readText(request.name).trim();
   const description = readText(request.description).trim();
   const manualTags = readManualTags(request.tags);
+  const visibility = readModelVisibility(request.visibility ?? "shared");
+  const frontZ = readFrontZ(request.frontZ ?? "1");
   const selected = request.collectionIds ?? request.collectionId;
   const collectionIds = selected === "" || selected === undefined || selected === null
     ? [] : [...new Set((Array.isArray(selected) ? selected : [selected]).map(readId))];
@@ -165,12 +183,12 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
     throw new AppError(400, `Описание должно быть не длиннее ${MAX_DESCRIPTION_LENGTH} символов`);
   }
 
-  return storeFile(teamId, request.file, async (client, prepared) => {
+  return storeFile(teamId, user.id, request.file, async (client, prepared) => {
     if (collectionIds.length) {
       const { rows } = await client.query(
         `SELECT id FROM collections WHERE id = ANY($1) AND team_id = $2
-         AND (visibility = 'shared' OR creator_id = $3) FOR UPDATE`,
-        [collectionIds, teamId, user.id],
+         AND (($4 = 'shared' AND visibility = 'shared') OR visibility = 'private' AND creator_id = $3) FOR UPDATE`,
+        [collectionIds, teamId, user.id, visibility],
       );
       if (rows.length !== collectionIds.length) throw new AppError(404, "Коллекция не найдена");
     }
@@ -181,8 +199,9 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
       user.id,
       name,
       description || null,
+      visibility,
     );
-    await insertPreparedVersion(client, modelId, 1, null, prepared);
+    const versionId = await insertPreparedVersion(client, modelId, 1, null, prepared, frontZ);
 
     for (const tag of getAutoTags(prepared.parsed)) {
       await repository.addTag(client, teamId, modelId, tag, true);
@@ -193,26 +212,25 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
     for (const collectionId of collectionIds) {
       await repository.addToCollection(client, collectionId, modelId);
     }
-    await repository.logAction(
-      client,
+    await logModelAction(
       user.id,
       teamId,
+      modelId,
       "create",
-      `Добавлена модель «${name}» (${prepared.fileName})`,
+      `Добавлена модель «${name}» (${prepared.fileName})`, client,
     );
 
     log(
       "INFO",
       `Модель добавлена: ${modelId}, команда ${teamId}, ${prepared.format}, треугольников ${prepared.parsed.triangles}`,
     );
-    return { modelId, textureCount: prepared.textures.length };
+    return { modelId, versionId, textureCount: prepared.textures.length };
   });
 }
 
 export async function addVersion(
   user: UserRow,
   teamId: number,
-  role: Role,
   modelId: number,
   file: UploadedFile,
   commentValue: unknown,
@@ -222,8 +240,9 @@ export async function addVersion(
     throw new AppError(400, "Комментарий должен быть не длиннее 500 символов");
   }
 
-  return storeFile(teamId, file, async (client, prepared) => {
-    const model = await repository.findModelForVersion(client, teamId, modelId);
+  if (!await findModel(teamId, modelId, user.id)) throw new AppError(404, "Модель не найдена");
+  return storeFile(teamId, user.id, file, async (client, prepared, role) => {
+    const model = await findModel(teamId, modelId, user.id, client);
     if (!model) {
       throw new AppError(404, "Модель не найдена");
     }
@@ -231,24 +250,25 @@ export async function addVersion(
       throw new AppError(403, "Новую версию может добавить автор модели или владелец команды");
     }
 
-    const number = await repository.getNextVersionNumber(client, modelId);
-    await insertPreparedVersion(client, modelId, number, comment || null, prepared);
+    const previous = await repository.getLatestVersion(client, modelId);
+    const number = (previous?.version_number ?? 0) + 1;
+    const versionId = await insertPreparedVersion(client, modelId, number, comment || null, prepared, 1);
 
     await repository.removeAutoTags(client, modelId);
     for (const tag of getAutoTags(prepared.parsed)) {
       await repository.addTag(client, teamId, modelId, tag, true);
     }
     await repository.touchModel(client, modelId);
-    await repository.logAction(
-      client,
+    await logModelAction(
       user.id,
       teamId,
+      modelId,
       "update",
-      `Новая версия ${number} модели «${model.name}»`,
+      `Новая версия ${number} модели «${model.name}»`, client,
     );
 
     log("INFO", `Новая версия: модель ${modelId}, версия ${number}`);
-    return { versionNumber: number };
+    return { versionId, versionNumber: number };
   });
 }
 
@@ -379,18 +399,10 @@ async function saveTextures(sources: TextureSource[], folder: string): Promise<N
 export async function savePreview(
   user: UserRow,
   teamId: number,
-  role: Role,
   modelId: number,
   image: Buffer,
+  view: { versionId: number; expectedFrontZ: number; frontZ: number },
 ): Promise<void> {
-  const target = await repository.findPreviewTarget(teamId, modelId);
-  if (!target) {
-    throw new AppError(404, "Модель не найдена");
-  }
-  if (target.author_id !== user.id && role !== "owner") {
-    throw new AppError(403, "Превью может обновить автор модели или владелец команды");
-  }
-
   const info = readImageInfo(image);
   if (
     !info ||
@@ -401,7 +413,28 @@ export async function savePreview(
     throw new AppError(400, "Превью должно быть картинкой PNG");
   }
 
-  const previewPath = posix.join(posix.dirname(target.file_path), "preview.png");
-  await writeFile(absolutePath(previewPath), image);
-  await repository.setPreviewPath(target.version_id, previewPath);
+  await transaction(async (client) => {
+    await repository.lockTeam(client, teamId);
+    const role = await checkTeamRole(teamId, user.id, "member", client);
+    const target = await repository.findPreviewTarget(teamId, modelId, view.versionId, user.id, client);
+    if (!target) {
+      throw new AppError(404, "Модель не найдена");
+    }
+    if (target.author_id !== user.id && role !== "owner") {
+      throw new AppError(403, "Превью может обновить автор модели или владелец команды");
+    }
+
+    if (target.front_z !== view.expectedFrontZ) {
+      throw new AppError(409, "Направление модели уже изменилось. Обновите страницу.");
+    }
+    const previewPath = posix.join(posix.dirname(target.file_path), view.frontZ === 1 ? "preview.png" : "preview-reversed.png");
+    const tempPath = absolutePath(previewPath) + `.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tempPath, image);
+      await rename(tempPath, absolutePath(previewPath));
+    } finally {
+      await rm(tempPath, { force: true });
+    }
+    await repository.setPreview(client, target.version_id, previewPath, view.frontZ);
+  });
 }

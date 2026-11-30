@@ -13,6 +13,7 @@ export interface ParsedModel {
   hasSkeleton: boolean;
   hasAnimations?: boolean;
   size: [number, number, number];
+  orientation?: string;
   materials: string[];
   textures: TextureSource[];
   companions: FoundFile[];

@@ -8,9 +8,10 @@ import { transaction } from "../../db";
 import { lockTeam } from "../accounts/team-repository";
 import { log } from "../../logger";
 import { requireAuth } from "../../middleware/auth";
-import { requireTeamRole } from "../../middleware/team-access";
+import { checkTeamRole, requireTeamRole } from "../../middleware/team-access";
 import { absolutePath, removeFoldersOfFiles, verifyStoredFile } from "../../storage";
 import { readId, readText } from "../../validation";
+import { readModelVisibility, requireModelAccess } from "./model-access";
 import * as repository from "./model-repository";
 import type { CardFileRow, FileRow, ModelRow, TextureRow } from "./model-repository";
 
@@ -21,7 +22,7 @@ const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 50;
 
 async function requireModel(res: Response, modelIdValue: unknown): Promise<ModelRow> {
-  const model = await repository.findModel(res.locals.team.id, readId(modelIdValue));
+  const model = await repository.findModel(res.locals.team.id, readId(modelIdValue), res.locals.user.id);
   if (!model) {
     throw new AppError(404, "Модель не найдена");
   }
@@ -76,6 +77,7 @@ modelRouter.get(
       repository.listCardFiles(model.id, current.id),
       repository.listAllVersionTextures(current.id),
     ]);
+    await requireModelAccess(res, model.id);
 
     res.json({
       id: model.id,
@@ -84,6 +86,8 @@ modelRouter.get(
       authorName: model.author_name,
       createdAt: model.created_at,
       updatedAt: model.updated_at,
+      visibility: model.visibility,
+      canChangeVisibility: canEdit(res, model) && model.author_id === res.locals.user.id,
       canEdit: canEdit(res, model),
       canDelete: res.locals.team.role === "owner",
       tags: tags.map((tag) => ({ name: tag.name, isAuto: tag.is_auto })),
@@ -105,6 +109,8 @@ modelRouter.get(
       versions: versions.map((version) => ({
         id: version.id,
         number: version.version_number,
+        frontZ: version.front_z,
+        orientation: version.orientation,
         comment: version.comment,
         triangles: version.triangles_count,
         sizeBytes: Number(version.size_bytes),
@@ -159,17 +165,37 @@ modelRouter.patch(
     const ids = selected === undefined ? undefined : [...new Set(selected.map(readId))];
     const teamId = res.locals.team.id;
     const userId = res.locals.user.id;
+    const requestedVisibility = body?.visibility === undefined ? undefined : readModelVisibility(body.visibility);
     const metadata = await transaction(async (client) => {
-      const exists = await client.query("SELECT 1 FROM models WHERE id = $1 AND team_id = $2 FOR NO KEY UPDATE", [model.id, teamId]);
-      if (!exists.rowCount) throw new AppError(404, "Модель не найдена");
-      if (ids) await repository.replaceModelCollections(client, teamId, model.id, userId, ids);
+      await lockTeam(client, teamId);
+      res.locals.team.role = await checkTeamRole(teamId, userId, "member", client);
+      const current = await repository.findModel(teamId, model.id, userId, client);
+      if (!current) throw new AppError(404, "Модель не найдена");
+      if (!canEdit(res, current)) throw new AppError(403, "Изменять модель может её автор или владелец команды");
+      const visibility = requestedVisibility ?? current.visibility;
+      const changed = visibility !== current.visibility;
+      if (changed && current.author_id !== userId) throw new AppError(403, "Доступ может изменить только автор модели");
+      if (changed) {
+        if (body?.confirmVisibility !== true || body?.previousVisibility !== current.visibility) {
+          throw new AppError(409, "Подтвердите изменение актуального доступа к модели");
+        }
+        await client.query("UPDATE models SET visibility = $1 WHERE id = $2", [visibility, model.id]);
+        if (visibility === "private") {
+          await client.query(`DELETE FROM collection_models cm USING collections c
+            WHERE cm.model_id = $1 AND c.id = cm.collection_id
+              AND (c.visibility <> 'private' OR c.creator_id IS DISTINCT FROM $2)`, [model.id, userId]);
+        }
+      }
+      if (ids) await repository.replaceModelCollections(client, teamId, model.id, userId, ids, visibility);
       await repository.updateMetadata(client, model.id, name, description || null);
       await repository.replaceManualTags(client, teamId, model.id, tags);
-      await repository.logModelAction(userId, teamId, "update", `Изменена модель «${name ?? model.name}»`, client);
-      if (name === null && ids === undefined) return null;
+      await repository.logModelAction(userId, teamId, model.id, "update",
+        changed ? `Изменён доступ к модели «${name ?? current.name}»: ${visibility === "private" ? "личная" : "общая"}`
+          : `Изменена модель «${name ?? current.name}»`, client);
+      if (name === null && ids === undefined && requestedVisibility === undefined) return null;
       const saved = await client.query<{ name: string }>("SELECT name FROM models WHERE id = $1", [model.id]);
       return {
-        name: saved.rows[0].name, description: description || null,
+        name: saved.rows[0].name, visibility, description: description || null,
         tags: (await repository.listTags(model.id, client)).map((tag) => ({ name: tag.name, isAuto: tag.is_auto })),
         collections: await repository.listModelCollections(model.id, teamId, userId, client),
       };
@@ -189,18 +215,18 @@ modelRouter.delete(
     const model = await requireModel(res, req.params.modelId);
     const paths = await transaction(async (client) => {
       await lockTeam(client, res.locals.team.id);
+      await checkTeamRole(res.locals.team.id, res.locals.user.id, "owner", client);
+      const current = await repository.findModel(res.locals.team.id, model.id, res.locals.user.id, client);
+      if (!current) throw new AppError(404, "Модель не найдена");
       const paths = await repository.listModelStoragePaths(model.id, client);
       await repository.deleteModel(model.id, client);
+      if (current.visibility === "shared") {
+        await repository.logModelAction(res.locals.user.id, res.locals.team.id, null, "delete", "Удалена общая модель", client);
+      }
       return paths;
     });
     await removeFoldersOfFiles(paths);
 
-    await repository.logModelAction(
-      res.locals.user.id,
-      res.locals.team.id,
-      "delete",
-      `Удалена модель «${model.name}»`,
-    );
     log("INFO", `Модель удалена: ${model.id}`);
     res.status(204).end();
   },
@@ -227,10 +253,12 @@ modelRouter.get(
     }
 
     await verifyStoredFile(file.storage_path, file.checksum);
+    await requireModelAccess(res, model.id);
     const fileName = posix.basename(file.file_name);
     await repository.logModelAction(
       res.locals.user.id,
       res.locals.team.id,
+      model.id,
       "download",
       `Скачан файл ${fileName} модели «${model.name}»`,
     );
@@ -280,11 +308,14 @@ modelRouter.get(
 
     for (const file of uploaded) {
       await verifyStoredFile(file.storage_path, file.checksum);
+    await requireModelAccess(res, model.id);
     }
 
+    await requireModelAccess(res, model.id);
     await repository.logModelAction(
       res.locals.user.id,
       res.locals.team.id,
+      model.id,
       "download",
       `Скачана версия ${version.version_number} модели «${model.name}»`,
     );

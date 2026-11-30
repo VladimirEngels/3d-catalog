@@ -117,5 +117,6 @@ export async function getMe(user: UserRow) {
     user: { id: user.id, name: user.name, email: user.email, isAdmin: user.is_system_admin, avatarRevision: revision },
     teams: memberships.map((m) => ({ teamId: m.team_id, teamName: m.team_name, role: m.role })),
     invitationCount,
+    appearance: user.appearance,
   };
 }

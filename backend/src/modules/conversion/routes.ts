@@ -1,3 +1,5 @@
+import { modelVisibleTo } from "../catalog/model-access";
+import { logModelAction } from "../catalog/model-repository";
 import { Router } from "express";
 import { access, readFile } from "node:fs/promises";
 import { posix, resolve } from "node:path";
@@ -5,7 +7,7 @@ import { db, transaction } from "../../db";
 import { AppError } from "../../errors";
 import { log } from "../../logger";
 import { requireAuth } from "../../middleware/auth";
-import { requireTeamRole } from "../../middleware/team-access";
+import { checkTeamRole, requireTeamRole } from "../../middleware/team-access";
 import { readId, readText } from "../../validation";
 import { lockTeam } from "../accounts/team-repository";
 import { absolutePath } from "../../storage";
@@ -67,6 +69,7 @@ conversionRouter.post(
 
     const result = await transaction(async (client) => {
       await lockTeam(client, team.id);
+      await checkTeamRole(team.id, user.id, "member", client);
       const models = await client.query<ModelToConvert>(
         `SELECT m.id, m.name, v.id AS version_id,
               (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS format,
@@ -78,8 +81,8 @@ conversionRouter.post(
        JOIN LATERAL (
          SELECT * FROM model_versions WHERE model_id = m.id ORDER BY version_number DESC LIMIT 1
        ) v ON true
-       WHERE m.id = ANY($1) AND m.team_id = $2`,
-        [modelIds, team.id, targetFormat, upscaleTextures],
+       WHERE m.id = ANY($1) AND m.team_id = $2 AND ${modelVisibleTo("m", "$5")}`,
+        [modelIds, team.id, targetFormat, upscaleTextures, user.id],
       );
       if (models.rows.length !== modelIds.length) {
         throw new AppError(404, "Модель не найдена");
@@ -104,14 +107,8 @@ conversionRouter.post(
             [model.version_id, user.id, targetFormat, upscaleTextures],
           );
           created.push(job.rows[0].id);
-          await client.query(
-            "INSERT INTO action_log (user_id, team_id, action, details) VALUES ($1, $2, 'convert', $3)",
-            [
-              user.id,
-              team.id,
-              `Смена формата модели «${model.name}»: ${model.format} → ${targetFormat}, в очереди`,
-            ],
-          );
+          await logModelAction(user.id, team.id, model.id, "convert",
+            `Смена формата модели «${model.name}»: ${model.format} → ${targetFormat}, в очереди`, client);
         }
       }
       return { created, skipped };
@@ -157,9 +154,9 @@ conversionRouter.get(
     const pageText = readText(req.query.page);
     const page = /^\d{1,6}$/.test(pageText) ? Number(pageText) : 0;
 
-    const params: unknown[] = [team.id];
+    const params: unknown[] = [team.id, user.id];
     const param = (value: unknown) => "$" + params.push(value);
-    const conditions = ["m.team_id = $1"];
+    const conditions = ["m.team_id = $1", modelVisibleTo("m", "$2")];
     if (!filters.scope) conditions.push(`j.created_by = ${param(user.id)}`);
     conditions.push(...historyConditions(filters, param));
     const fromJobs = `
@@ -180,7 +177,7 @@ conversionRouter.get(
             (SELECT f.storage_path FROM files f WHERE f.job_id = j.id ORDER BY f.id LIMIT 1) AS result_file_path,
             (SELECT count(*) FROM conversion_jobs older
               JOIN model_versions ov ON ov.id = older.version_id JOIN models om ON om.id = ov.model_id
-              WHERE older.status = 'queued' AND older.id < j.id AND om.team_id = $1
+              WHERE older.status = 'queued' AND older.id < j.id AND om.team_id = $1 AND ${modelVisibleTo("om", "$2")}
               ${filters.scope ? "" : "AND older.created_by = j.created_by"}) AS jobs_before
      ${fromJobs} ${statusWhere}
      ORDER BY j.created_at DESC, j.id DESC
@@ -249,42 +246,45 @@ conversionRouter.delete(
   requireTeamRole("member"),
   async (req, res) => {
     const { user, team } = res.locals;
-    const job = await db.query<{
-      id: number;
-      status: string;
-      created_by: number;
-      model_name: string;
-    }>(
-      `SELECT j.id, j.status, j.created_by, m.name AS model_name
-     FROM conversion_jobs j
-     JOIN model_versions v ON v.id = j.version_id
-     JOIN models m ON m.id = v.model_id
-     WHERE j.id = $1 AND m.team_id = $2`,
-      [readId(req.params.jobId), team.id],
-    );
-    if (job.rows.length === 0) {
-      throw new AppError(404, "Конвертация не найдена");
-    }
-    const found = job.rows[0];
-    if (found.created_by !== user.id && team.role !== "owner") {
-      throw new AppError(
-        403,
-        "Отменить конвертацию может тот, кто её запустил, или владелец команды",
+    await transaction(async (client) => {
+      await lockTeam(client, team.id);
+      const role = await checkTeamRole(team.id, user.id, "member", client);
+      const job = await client.query<{
+        id: number;
+        status: string;
+        created_by: number;
+        model_name: string;
+        model_id: number;
+      }>(
+        `SELECT j.id, j.status, j.created_by, m.id AS model_id, m.name AS model_name
+       FROM conversion_jobs j
+       JOIN model_versions v ON v.id = j.version_id
+       JOIN models m ON m.id = v.model_id
+       WHERE j.id = $1 AND m.team_id = $2 AND ${modelVisibleTo("m", "$3")}`,
+        [readId(req.params.jobId), team.id, user.id],
       );
-    }
-    if (found.status !== "queued") {
-      throw new AppError(409, "Отменить можно только конвертацию, которая ещё находится в очереди");
-    }
+      if (job.rows.length === 0) {
+        throw new AppError(404, "Конвертация не найдена");
+      }
+      const found = job.rows[0];
+      if (found.created_by !== user.id && role !== "owner") {
+        throw new AppError(
+          403,
+          "Отменить конвертацию может тот, кто её запустил, или владелец команды",
+        );
+      }
+      if (found.status !== "queued") {
+        throw new AppError(409, "Отменить можно только конвертацию, которая ещё находится в очереди");
+      }
 
-    const deleted = await db.query(
-      "DELETE FROM conversion_jobs WHERE id = $1 AND status = 'queued' RETURNING id",
-      [found.id],
-    );
-    if (!deleted.rows.length) throw new AppError(409, "Конвертация уже началась; отменить её нельзя");
-    await db.query(
-      "INSERT INTO action_log (user_id, team_id, action, details) VALUES ($1, $2, 'convert', $3)",
-      [user.id, team.id, `Отменена конвертация модели «${found.model_name}»`],
-    );
+      const deleted = await client.query(
+        "DELETE FROM conversion_jobs WHERE id = $1 AND status = 'queued' RETURNING id",
+        [found.id],
+      );
+      if (!deleted.rows.length) throw new AppError(409, "Конвертация уже началась; отменить её нельзя");
+      await logModelAction(user.id, team.id, found.model_id, "convert",
+        `Отменена конвертация модели «${found.model_name}»`, client);
+    });
     res.status(204).end();
   },
 );

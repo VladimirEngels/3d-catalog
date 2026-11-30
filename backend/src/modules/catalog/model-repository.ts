@@ -1,12 +1,14 @@
 import { db } from "../../db";
 import type { PoolClient } from "pg";
 import { AppError } from "../../errors";
+import { modelVisibleTo, type ModelVisibility } from "./model-access";
 
 export interface ModelRow {
   id: number;
   name: string;
   description: string | null;
   author_id: number;
+  visibility: ModelVisibility;
   author_name: string;
   created_at: Date;
   updated_at: Date;
@@ -23,6 +25,8 @@ export interface VersionRow {
   size_y: number;
   size_z: number;
   preview_path: string | null;
+  front_z: number;
+  orientation: string | null;
   created_at: Date;
   size_bytes: string;
 }
@@ -54,13 +58,13 @@ export interface TextureRow {
   source_texture_id: number | null;
 }
 
-export async function findModel(teamId: number, modelId: number): Promise<ModelRow | undefined> {
-  const result = await db.query<ModelRow>(
-    `SELECT m.id, m.name, m.description, m.author_id, u.name AS author_name, m.created_at, m.updated_at
+export async function findModel(teamId: number, modelId: number, userId: number, client: PoolClient | typeof db = db): Promise<ModelRow | undefined> {
+  const result = await client.query<ModelRow>(
+    `SELECT m.id, m.name, m.description, m.visibility, m.author_id, u.name AS author_name, m.created_at, m.updated_at
      FROM models m
      JOIN users u ON u.id = m.author_id
-     WHERE m.id = $1 AND m.team_id = $2`,
-    [modelId, teamId],
+     WHERE m.id = $1 AND m.team_id = $2 AND ${modelVisibleTo("m", "$3")}`,
+    [modelId, teamId, userId],
   );
   return result.rows[0];
 }
@@ -155,9 +159,9 @@ export async function findVersion(
   teamId: number,
   modelId: number,
   versionId: number,
-): Promise<{ id: number; version_number: number; model_name: string } | undefined> {
-  const result = await db.query<{ id: number; version_number: number; model_name: string }>(
-    `SELECT v.id, v.version_number, m.name AS model_name
+): Promise<{ id: number; version_number: number; model_name: string; front_z: number; orientation: string | null } | undefined> {
+  const result = await db.query<{ id: number; version_number: number; model_name: string; front_z: number; orientation: string | null }>(
+    `SELECT v.id, v.version_number, v.front_z, v.orientation, m.name AS model_name
      FROM model_versions v
      JOIN models m ON m.id = v.model_id
      WHERE v.id = $1 AND m.id = $2 AND m.team_id = $3`,
@@ -199,13 +203,13 @@ export async function replaceManualTags(
 }
 
 export async function replaceModelCollections(
-  client: PoolClient, teamId: number, modelId: number, userId: number, ids: number[],
+  client: PoolClient, teamId: number, modelId: number, userId: number, ids: number[], visibility: ModelVisibility,
 ): Promise<void> {
   const visible = await client.query<{ id: number }>(
-    `SELECT c.id FROM collections c WHERE c.team_id = $1 AND (c.visibility = 'shared' OR c.creator_id = $2)
+    `SELECT c.id FROM collections c WHERE c.team_id = $1 AND (($5 = 'shared' AND c.visibility = 'shared') OR c.creator_id = $2 AND c.visibility = 'private')
      AND (c.id = ANY($3) OR EXISTS (SELECT 1 FROM collection_models cm WHERE cm.collection_id = c.id AND cm.model_id = $4))
      ORDER BY c.id FOR UPDATE`,
-    [teamId, userId, ids, modelId],
+    [teamId, userId, ids, modelId, visibility],
   );
   const allowed = visible.rows.map(({ id }) => id);
   if (ids.some((id) => !allowed.includes(id))) throw new AppError(404, "Коллекция не найдена");
@@ -240,12 +244,13 @@ export async function deleteModel(
 export async function logModelAction(
   userId: number,
   teamId: number,
-  action: "update" | "delete" | "download",
+  modelId: number | null,
+  action: "create" | "update" | "delete" | "download" | "convert",
   details: string,
   client: PoolClient | typeof db = db,
 ): Promise<void> {
   await client.query(
-    "INSERT INTO action_log (user_id, team_id, action, details) VALUES ($1, $2, $3, $4)",
-    [userId, teamId, action, details],
+    "INSERT INTO action_log (user_id, team_id, action, details, model_id) VALUES ($1, $2, $3, $4, $5)",
+    [userId, teamId, action, details, modelId],
   );
 }

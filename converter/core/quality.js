@@ -41,13 +41,11 @@ export function inspectGeometry(geometries, { checkUv = true, highlights } = {})
   let zeroArea = 0;
   let withoutUv = 0;
   let faceIndex = 0;
-  // shortcut: cap the preview payload; display the total separately for large meshes.
   const locations = highlights ? [] : null;
 
   for (const original of geometries) {
     const geo = original.skin ? bakeSkin(original) : original;
     if (checkUv && !geo.uvs?.length) withoutUv += geo.faces.length;
-    // Equal positions can have different indices at a seam between materials or UV islands.
     const welded = geo.vertices.map((vertex) => {
       const key = vertex.join(",");
       if (!vertices.has(key)) {

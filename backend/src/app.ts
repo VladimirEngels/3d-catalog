@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
 import multer from "multer";
 import { resolve } from "node:path";
+import { isValidEmail } from "./validation";
 import { AppError } from "./errors";
 import { log } from "./logger";
 import { requestLog } from "./middleware/request-log";
@@ -18,9 +19,17 @@ import { uploadRouter } from "./modules/upload/routes";
 export const app = express();
 
 app.disable("x-powered-by");
-app.use("/api", requestLog);
+app.use("/api", requestLog, (_req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
+  next();
+});
 app.use(express.json());
 app.use(cookieParser());
+
+app.get("/api/support", (_req, res) => {
+  const email = process.env.SUPPORT_EMAIL?.trim();
+  res.json({ email: email && isValidEmail(email) && !/[:?]/.test(email) ? email : null });
+});
 
 app.use("/api", accountsRouter);
 app.use("/api", teamsRouter);

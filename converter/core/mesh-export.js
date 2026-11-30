@@ -63,7 +63,6 @@ export async function writeMesh(geometries, format, path) {
   await writeFile(path, buffer);
 }
 
-// Reads the binary triangle layouts produced above for the structural report.
 export function summarizeWrittenMesh(data, format) {
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];

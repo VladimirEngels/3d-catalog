@@ -21,7 +21,7 @@ async function loadModel(description) {
     failure = new Error("Не загружена текстура или материал модели");
   };
   let model;
-  if (description.format === "GLB") {
+  if (description.format === "GLB" || description.format === "GLTF") {
     model = (await new GLTFLoader(manager).loadAsync(description.url)).scene;
   } else if (description.format === "STL" || description.format === "PLY") {
     const loader = description.format === "STL" ? new STLLoader(manager) : new PLYLoader(manager);
@@ -132,6 +132,36 @@ window.renderComparison = async (source, result) => {
       score:
         Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 100) / 100,
     };
+  } finally {
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+};
+
+window.renderThumbnail = async (source, view) => {
+  const model = await loadModel(source);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+  renderer.setSize(640, 480);
+  try {
+    const scene = new THREE.Scene();
+    const ambient = new THREE.HemisphereLight(0xffffff, 0x445066, 2);
+    ambient.position.fromArray(view.up);
+    const light = new THREE.DirectionalLight(0xffffff, 2.5);
+    light.position.fromArray(view.light);
+    scene.add(model, ambient, light);
+    const bounds = new THREE.Box3().setFromObject(model);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const radius = Math.max(bounds.getSize(new THREE.Vector3()).length() / 2, 0.0001);
+    const camera = new THREE.PerspectiveCamera(35, 640 / 480);
+    const distance = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2));
+    camera.position.fromArray(view.camera).normalize().multiplyScalar(distance).add(center);
+    camera.up.fromArray(view.up);
+    camera.near = distance / 100;
+    camera.far = distance * 10;
+    camera.lookAt(center);
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL("image/png");
   } finally {
     renderer.dispose();
     renderer.forceContextLoss();

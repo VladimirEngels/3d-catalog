@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { requireModelAccess } from "./model-access";
 import { findVersion } from "./model-repository";
 import { extname } from "node:path";
 import { AppError } from "../../errors";
@@ -59,6 +60,7 @@ function readFilters(req: Request, userId: number): CatalogFilters {
     .map((tag) => readText(tag).trim().toLowerCase()).filter((tag) => tag && tag.length <= 50))];
 
   return {
+    visibility: query.visibility === "shared" || query.visibility === "private" ? query.visibility : null,
     query: readText(query.q).trim().slice(0, 200),
     formats: readText(query.formats)
       .split(",")
@@ -99,12 +101,13 @@ catalogRouter.get(
       if (!collection.rows.length) throw new AppError(404, "Коллекция не найдена");
     }
     const rows = await repository.listModels(teamId, filters, res.locals.user.id);
-    const facets = await repository.getFacets(teamId);
+    const facets = await repository.getFacets(teamId, res.locals.user.id, filters.visibility);
 
     res.json({
       items: rows.map((row) => ({
         id: row.id,
         name: row.name,
+        visibility: row.visibility,
         authorName: row.author_name,
         createdAt: row.created_at,
         format: row.format,
@@ -151,6 +154,7 @@ catalogRouter.get(
   async (req, res) => {
     const teamId = res.locals.team.id;
     const modelId = readId(req.params.modelId);
+    await requireModelAccess(res, modelId);
     const version = req.query.version === undefined
       ? await requireCurrentVersion(res, modelId)
       : await findVersion(teamId, modelId, readId(req.query.version));
@@ -162,6 +166,9 @@ catalogRouter.get(
 
     res.json({
       format: files[0].format,
+      versionId: version.id,
+      frontZ: version.front_z,
+      orientation: version.orientation,
       mainUrl: `${base}/files/${files[0].id}`,
       assets: [
         ...files
@@ -181,6 +188,7 @@ catalogRouter.get(
   requireAuth,
   requireTeamRole("viewer"),
   async (req, res) => {
+    await requireModelAccess(res, readId(req.params.modelId));
     const path = await repository.findTeamFile(
       res.locals.team.id,
       readId(req.params.modelId),
@@ -198,6 +206,7 @@ catalogRouter.get(
   requireAuth,
   requireTeamRole("viewer"),
   async (req, res) => {
+    await requireModelAccess(res, readId(req.params.modelId));
     const path = await repository.findTeamTexture(
       res.locals.team.id,
       readId(req.params.modelId),
@@ -217,7 +226,9 @@ catalogRouter.get(
   requireAuth,
   requireTeamRole("viewer"),
   async (req, res) => {
-    const version = await requireCurrentVersion(res, readId(req.params.modelId));
+    const modelId = readId(req.params.modelId);
+    await requireModelAccess(res, modelId);
+    const version = await requireCurrentVersion(res, modelId);
     if (!version.preview_path) {
       throw new AppError(404, "Превью пока нет");
     }

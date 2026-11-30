@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { randomBytes } from "node:crypto";
 import { transaction } from "../../db";
 import { AppError } from "../../errors";
@@ -22,13 +23,24 @@ function readRole(value: unknown, allowed: Role[]): Role {
   return value as Role;
 }
 
+async function requireWorkspaceAccount(client: PoolClient, userId: number) {
+  const result = await client.query<{ is_system_admin: boolean; is_blocked: boolean }>(
+    "SELECT is_system_admin, is_blocked FROM users WHERE id=$1 FOR SHARE", [userId]);
+  const account = result.rows[0];
+  if (!account || account.is_blocked) throw new AppError(401, "Нужно войти в систему");
+  if (account.is_system_admin) throw new AppError(403, "Системный администратор не может создавать команды или вступать в них");
+}
+
 export async function createTeam(user: UserRow, nameValue: unknown): Promise<number> {
   const name = readText(nameValue).trim();
   if (name === "" || name.length > 100) {
     throw new AppError(400, "Укажите название команды длиной до 100 символов");
   }
 
-  const teamId = await transaction((client) => repository.createTeam(client, name, user.id));
+  const teamId = await transaction(async (client) => {
+    await requireWorkspaceAccount(client, user.id);
+    return repository.createTeam(client, name, user.id);
+  });
   await repository.logTeamAction(user.id, teamId, "create", `Создана команда «${name}»`);
   log("INFO", `Команда создана: ${teamId}, владелец ${user.email}`);
   return teamId;
@@ -78,7 +90,7 @@ export async function changeRole(
   log("INFO", `Роль изменена: команда ${teamId}, участник ${memberId}, новая роль ${role}`);
 }
 
-async function removeFromTeam(teamId: number, memberId: number): Promise<void> {
+async function removeFromTeam(teamId: number, memberId: number, voluntary = false): Promise<void> {
   await transaction(async (client) => {
     await repository.lockTeam(client, teamId);
     const currentRole = await repository.findMemberRole(client, teamId, memberId);
@@ -87,6 +99,12 @@ async function removeFromTeam(teamId: number, memberId: number): Promise<void> {
     }
     if (currentRole === "owner" && (await repository.countOwners(client, teamId)) === 1) {
       throw new AppError(409, LAST_OWNER_TEXT);
+    }
+    if (voluntary) {
+      const personal = await client.query("SELECT 1 FROM models WHERE team_id = $1 AND author_id = $2 AND visibility = 'private' LIMIT 1", [teamId, memberId]);
+      if (personal.rowCount) throw new AppError(409,
+        "У вас есть личные модели. Перед выходом сделайте их общими или удалите, если у вас есть это право.",
+        { privateModels: true });
     }
     await repository.removeMember(client, teamId, memberId);
   });
@@ -105,8 +123,8 @@ export async function excludeMember(
   log("INFO", `Участник исключён: команда ${teamId}, участник ${memberId}`);
 }
 
-export async function leaveTeam(user: UserRow, teamId: number): Promise<void> {
-  await removeFromTeam(teamId, user.id);
+export async function leaveTeam(user: UserRow, teamId: number, confirmPrivateModels: boolean): Promise<void> {
+  await removeFromTeam(teamId, user.id, !confirmPrivateModels);
   await repository.logTeamAction(user.id, teamId, "update", "Участник вышел из команды");
   log("INFO", `Выход из команды: ${user.email}, команда ${teamId}`);
 }
@@ -191,6 +209,7 @@ export async function acceptInvitation(user: UserRow, tokenValue: unknown): Prom
     if (invitation.email !== null && invitation.email !== user.email) {
       throw new AppError(403, "Это приглашение отправлено на другую почту");
     }
+    await requireWorkspaceAccount(client, user.id);
     if (await repository.findMemberRole(client, invitation.team_id, user.id)) {
       throw new AppError(409, "Вы уже состоите в этой команде");
     }

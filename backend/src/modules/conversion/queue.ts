@@ -1,3 +1,5 @@
+import { modelVisibleTo } from "../catalog/model-access";
+import { logModelAction } from "../catalog/model-repository";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -94,8 +96,8 @@ export function startConversionQueue() {
     let outputFolder = "";
     let published = false;
     try {
-      const context = await db.query<{ team_id: number; allowed: boolean; triangles_count: number }>(
-        `SELECT m.team_id, v.triangles_count, (NOT t.is_blocked AND NOT u.is_blocked AND tm.role IN ('member','owner')) AS allowed
+      const context = await db.query<{ team_id: number; model_id: number; allowed: boolean; triangles_count: number }>(
+        `SELECT m.team_id, m.id AS model_id, v.triangles_count, (${modelVisibleTo("m", "$2")} AND NOT t.is_blocked AND NOT u.is_blocked AND tm.role IN ('member','owner')) AS allowed
          FROM model_versions v JOIN models m ON m.id=v.model_id JOIN teams t ON t.id=m.team_id
          JOIN users u ON u.id=$2 LEFT JOIN team_members tm ON tm.team_id=t.id AND tm.user_id=u.id WHERE v.id=$1`,
         [job.version_id, job.created_by],
@@ -130,8 +132,9 @@ export function startConversionQueue() {
         if (!current.rows.length) throw new Error("Обработка была прервана или модель удалена");
         const rights = await client.query(
           `SELECT tm.role FROM team_members tm JOIN users u ON u.id=tm.user_id JOIN teams t ON t.id=tm.team_id
-          WHERE tm.team_id=$1 AND tm.user_id=$2 AND tm.role IN ('member','owner') AND NOT u.is_blocked AND NOT t.is_blocked FOR SHARE OF u,t`,
-          [teamId, job.created_by],
+          JOIN models m ON m.team_id=t.id AND m.id=$3
+          WHERE ${modelVisibleTo("m", "$2")} AND tm.team_id=$1 AND tm.user_id=$2 AND tm.role IN ('member','owner') AND NOT u.is_blocked AND NOT t.is_blocked FOR SHARE OF u,t`,
+          [teamId, job.created_by, context.rows[0].model_id],
         );
         if (!rights.rows.length || !canWork())
           throw new Error("Права на преобразование изменились");
@@ -189,14 +192,8 @@ export function startConversionQueue() {
             }
           }
         }
-        await client.query(
-          `INSERT INTO action_log(user_id,team_id,action,details) VALUES($1,$2,'convert',$3)`,
-          [
-            job.created_by,
-            teamId,
-            `Конвертация ${job.id} завершена: ${job.target_format}. Предупреждений: ${result.losses.length}`,
-          ],
-        );
+        await logModelAction(job.created_by, teamId, context.rows[0].model_id, "convert",
+          `Конвертация ${job.id} завершена: ${job.target_format}. Предупреждений: ${result.losses.length}`, client);
       });
       published = true;
       log("INFO", `Конвертация ${job.id} завершена`);

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { absolutePath } from "../../storage";
+import { comparisonViews } from "../../../../frontend/src/shared/model-orientation";
 
 export interface GeometrySummary {
   vertices: number;
@@ -46,6 +47,17 @@ export type VisualReport =
       views: { name: string; score: number | null; index: number }[];
     }
   | { status: "unavailable"; message: string };
+
+export function orientVisualReport(visual: VisualReport | undefined, frontZ: number, orientation?: string): VisualReport | undefined {
+  if (visual?.status !== "done") return visual;
+  const byIndex = new Map(visual.views.map(view => [view.index, view]));
+  return {
+    ...visual,
+    views: comparisonViews(orientation, frontZ).map(({ index }, slot) => ({
+      ...byIndex.get(index)!, name: ["front", "back", "left", "right", "top", "bottom"][slot],
+    })),
+  };
+}
 
 export async function readStructuralReport(storagePath: string): Promise<StructuralReport | null> {
   let text: string;

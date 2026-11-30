@@ -43,8 +43,8 @@ teamsRouter.post(
   "/teams/:teamId/leave",
   requireAuth,
   requireTeamRole("viewer"),
-  async (_req, res) => {
-    await service.leaveTeam(res.locals.user, res.locals.team.id);
+  async (req, res) => {
+    await service.leaveTeam(res.locals.user, res.locals.team.id, req.body?.confirmPrivateModels === true);
     res.status(204).end();
   },
 );

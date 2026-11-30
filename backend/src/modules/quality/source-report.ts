@@ -35,7 +35,6 @@ function inspect(inputPath: string, root: string, triangles: number): Promise<Ch
 }
 
 async function checkVersion(versionId: number, triangles: number): Promise<Check> {
-  // shortcut: topology maps are limited to 250k faces; use a compact mesh index before raising the cap.
   if (triangles > 250_000) return { message: "Проверка доступна для моделей до 250 000 треугольников" };
   const files = await listPackageFiles(versionId);
   if (!files.length) throw new AppError(404, "Исходный файл не найден");

@@ -38,7 +38,7 @@ function readSmallNumber(value: unknown): number | null {
 adminRouter.get("/teams/:teamId/log", requireAuth, requireTeamRole("owner"), async (req, res) => {
   const action = readText(req.query.action);
   const page = readPage(req);
-  const rows = await repository.listTeamLog(res.locals.team.id, {
+  const rows = await repository.listTeamLog(res.locals.team.id, res.locals.user.id, {
     userId: readSmallNumber(req.query.user),
     action: LOG_ACTIONS.includes(action) ? action : null,
     days: readSmallNumber(req.query.days),
@@ -61,7 +61,7 @@ adminRouter.get("/teams/:teamId/log", requireAuth, requireTeamRole("owner"), asy
     total: rows.length > 0 ? Number(rows[0].total) : 0,
     page,
     pageSize: PAGE_SIZE,
-    authors: await repository.listLogAuthors(res.locals.team.id),
+    authors: await repository.listLogAuthors(res.locals.team.id, res.locals.user.id),
   });
 });
 
@@ -70,7 +70,7 @@ adminRouter.get(
   requireAuth,
   requireTeamRole("owner"),
   async (req, res) => {
-    res.json(await repository.getTeamSummary(res.locals.team.id, readPeriod(req)));
+    res.json(await repository.getTeamSummary(res.locals.team.id, readPeriod(req), res.locals.user.id));
   },
 );
 
@@ -78,12 +78,12 @@ adminRouter.get("/teams/:teamId/analytics/:section", requireAuth, requireTeamRol
   const teamId = res.locals.team.id;
   res.set("Cache-Control", "private, no-store");
   if (req.params.section === "resources") {
-    res.json(await analyticsResources(teamId, req.query.sort === "triangles"));
+    res.json(await analyticsResources(teamId, res.locals.user.id, req.query.sort === "triangles"));
     return;
   }
   const period = readCalendarPeriod(req.query);
-  if (req.params.section === "workspace") res.json(await workspaceAnalytics(teamId, period));
-  else if (req.params.section === "conversions") res.json(await conversionAnalytics(teamId, period));
+  if (req.params.section === "workspace") res.json(await workspaceAnalytics(teamId, res.locals.user.id, period));
+  else if (req.params.section === "conversions") res.json(await conversionAnalytics(teamId, res.locals.user.id, period));
   else throw new AppError(404, "Раздел аналитики не найден");
 });
 
@@ -91,55 +91,78 @@ adminRouter.get("/admin/stats", requireAuth, requireSystemAdmin, async (req, res
   res.json(await repository.getSystemStats(readPeriod(req)));
 });
 
+const userForClient = (row: Awaited<ReturnType<typeof repository.listUsers>>[number]) => ({
+  id: row.id, name: row.name, email: row.email, isAdmin: row.is_system_admin, isBlocked: row.is_blocked,
+  createdAt: row.created_at, teamCount: Number(row.team_count), lastLogin: row.last_login, avatarRevision: row.avatar_revision,
+});
+const teamForClient = (row: Awaited<ReturnType<typeof repository.listTeams>>[number]) => ({
+  id: row.id, name: row.name, isBlocked: row.is_blocked, createdAt: row.created_at, ownerEmails: row.owner_emails, ownerNames: row.owner_names,
+  memberCount: Number(row.member_count), modelCount: Number(row.model_count), diskBytes: Number(row.disk_bytes),
+});
+
 adminRouter.get("/admin/users", requireAuth, requireSystemAdmin, async (req, res) => {
   const page = readPage(req);
-  const rows = await repository.listUsers(
-    readText(req.query.q).trim().slice(0, 200),
-    readStatus(req),
-    PAGE_SIZE,
-    page * PAGE_SIZE,
-  );
-  res.json({
-    items: rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      isAdmin: row.is_system_admin,
-      isBlocked: row.is_blocked,
-      createdAt: row.created_at,
-      teamCount: Number(row.team_count),
-      lastLogin: row.last_login,
-    })),
-    total: rows.length > 0 ? Number(rows[0].total) : 0,
-    page,
-    pageSize: PAGE_SIZE,
-  });
+  const role = req.query.role === "admin" || req.query.role === "user" ? req.query.role : "";
+  const [rows, counts] = await Promise.all([
+    repository.listUsers(readText(req.query.q).trim().slice(0, 200), readStatus(req), PAGE_SIZE,
+      page * PAGE_SIZE, role, readText(req.query.sort)),
+    repository.adminCounts("user"),
+  ]);
+  res.json({ items: rows.map(userForClient), total: Number(rows[0]?.total ?? 0), page, pageSize: PAGE_SIZE, counts });
 });
 
 adminRouter.get("/admin/teams", requireAuth, requireSystemAdmin, async (req, res) => {
   const page = readPage(req);
-  const rows = await repository.listTeams(
-    readText(req.query.q).trim().slice(0, 200),
-    readStatus(req),
-    PAGE_SIZE,
-    page * PAGE_SIZE,
-  );
-  res.json({
-    items: rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      isBlocked: row.is_blocked,
-      createdAt: row.created_at,
-      ownerEmails: row.owner_emails,
-      memberCount: Number(row.member_count),
-      modelCount: Number(row.model_count),
-      diskBytes: Number(row.disk_bytes),
-    })),
-    total: rows.length > 0 ? Number(rows[0].total) : 0,
-    page,
-    pageSize: PAGE_SIZE,
-  });
+  const [rows, counts] = await Promise.all([
+    repository.listTeams(readText(req.query.q).trim().slice(0, 200), readStatus(req), PAGE_SIZE,
+      page * PAGE_SIZE, readText(req.query.sort)),
+    repository.adminCounts("team"),
+  ]);
+  res.json({ items: rows.map(teamForClient), total: Number(rows[0]?.total ?? 0), page, pageSize: PAGE_SIZE, counts });
 });
+
+function auditFilters(req: Request, limit: number) {
+  const action = readText(req.query.action);
+  const kind: "user" | "team" | undefined = req.query.kind === "user" || req.query.kind === "team" ? req.query.kind : undefined;
+  const targetId = kind ? readSmallNumber(req.query.target) ?? undefined : undefined;
+  return { kind: targetId === undefined ? undefined : kind, targetId, query: readText(req.query.q).trim().slice(0, 200), action: ["login", "block", "unblock"].includes(action) ? action : "",
+    actorId: readSmallNumber(req.query.actor), days: [7, 30, 90].find(days => String(days) === req.query.days), period: readCalendarPeriod(req.query), page: readPage(req), limit };
+}
+
+adminRouter.get("/admin/audit", requireAuth, requireSystemAdmin, async (req, res) => {
+  const [audit, actors] = await Promise.all([
+    repository.listSystemAudit(auditFilters(req, PAGE_SIZE)), repository.listAuditActors(),
+  ]);
+  res.json({ ...audit, actors });
+});
+
+adminRouter.get("/admin/users/:userId", requireAuth, requireSystemAdmin, async (req, res) => {
+  const id = readId(req.params.userId);
+  const [users, memberships, audit] = await Promise.all([
+    repository.listUsers("", "", 1, 0, "", "", id),
+    repository.listMemberships("user", id),
+    repository.listSystemAudit({ ...auditFilters(req, 8), page: 0, kind: "user", targetId: id }),
+  ]);
+  if (!users[0]) throw new AppError(404, "Пользователь не найден");
+  res.json({ ...userForClient(users[0]), memberships, audit: audit.items });
+});
+
+adminRouter.get("/admin/teams/:teamId", requireAuth, requireSystemAdmin, async (req, res) => {
+  const id = readId(req.params.teamId);
+  const [teams, memberships, audit] = await Promise.all([
+    repository.listTeams("", "", 1, 0, "", id),
+    repository.listMemberships("team", id),
+    repository.listSystemAudit({ ...auditFilters(req, 8), page: 0, kind: "team", targetId: id }),
+  ]);
+  if (!teams[0]) throw new AppError(404, "Команда не найдена");
+  res.json({ ...teamForClient(teams[0]), memberships, audit: audit.items });
+});
+
+function readReason(value: unknown, blocked: boolean): string | null {
+  const reason = readText(value).trim();
+  if ((blocked && !reason) || reason.length > 500) throw new AppError(400, "Укажите причину блокировки длиной до 500 символов");
+  return reason || null;
+}
 
 function readBlocked(value: unknown): boolean {
   if (typeof value !== "boolean") {
@@ -154,7 +177,7 @@ adminRouter.patch("/admin/users/:userId", requireAuth, requireSystemAdmin, async
   if (userId === res.locals.user.id) {
     throw new AppError(400, "Нельзя заблокировать самого себя");
   }
-  if (!(await repository.setUserBlocked(userId, blocked))) {
+  if (!(await repository.setBlocked("user", userId, blocked, res.locals.user.id, readReason(req.body?.reason, blocked)))) {
     throw new AppError(404, "Пользователь не найден");
   }
   log(
@@ -167,7 +190,7 @@ adminRouter.patch("/admin/users/:userId", requireAuth, requireSystemAdmin, async
 adminRouter.patch("/admin/teams/:teamId", requireAuth, requireSystemAdmin, async (req, res) => {
   const teamId = readId(req.params.teamId);
   const blocked = readBlocked(req.body?.blocked);
-  if (!(await repository.setTeamBlocked(teamId, blocked))) {
+  if (!(await repository.setBlocked("team", teamId, blocked, res.locals.user.id, readReason(req.body?.reason, blocked)))) {
     throw new AppError(404, "Команда не найдена");
   }
   log(

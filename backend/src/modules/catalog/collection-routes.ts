@@ -3,8 +3,9 @@ import type { PoolClient } from "pg";
 import { db, transaction } from "../../db";
 import { AppError } from "../../errors";
 import { requireAuth } from "../../middleware/auth";
-import { requireTeamRole } from "../../middleware/team-access";
+import { checkTeamRole, requireTeamRole } from "../../middleware/team-access";
 import { readId, readText } from "../../validation";
+import { modelVisibleTo } from "./model-access";
 import { lockTeam } from "../accounts/team-repository";
 
 export const collectionRouter = Router();
@@ -24,14 +25,14 @@ interface CollectionRow {
 
 const fields = `c.id, c.name, c.visibility, c.creator_id, c.created_at,
   (SELECT count(*) FROM collection_models cm JOIN models m ON m.id = cm.model_id
-    WHERE cm.collection_id = c.id AND m.team_id = c.team_id) AS model_count,
+    WHERE cm.collection_id = c.id AND m.team_id = c.team_id AND ${modelVisibleTo("m", "$2")}) AS model_count,
   ARRAY(SELECT cm.model_id FROM collection_models cm
     JOIN models m ON m.id = cm.model_id AND m.team_id = c.team_id
     JOIN LATERAL (
       SELECT preview_path FROM model_versions WHERE model_id = cm.model_id
       ORDER BY version_number DESC LIMIT 1
     ) v ON v.preview_path IS NOT NULL
-    WHERE cm.collection_id = c.id
+    WHERE cm.collection_id = c.id AND ${modelVisibleTo("m", "$2")}
     ORDER BY cm.added_at DESC, cm.id DESC LIMIT 3) AS preview_models`;
 
 function visibleTo(alias: string, userParameter: string): string {
@@ -123,6 +124,8 @@ collectionRouter.post(endpoint, requireAuth, requireTeamRole("viewer"), async (r
   const userId = res.locals.user.id;
   const collection = await transaction(async (client) => {
     await lockTeam(client, teamId);
+    res.locals.team.role = await checkTeamRole(teamId, userId, "viewer", client);
+    if (visibility === "shared" && !canManageShared(res)) throw new AppError(403, "Для создания общей коллекции не хватает прав");
     const name = await readUniqueName(client, teamId, req.body?.name, visibility, userId, null);
     const { rows } = await client.query<{ id: number }>(
       "INSERT INTO collections (team_id, name, visibility, creator_id) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -139,12 +142,23 @@ collectionRouter.patch(individual, requireAuth, requireTeamRole("viewer"), async
   const userId = res.locals.user.id;
   await transaction(async (client) => {
     await lockTeam(client, teamId);
+    res.locals.team.role = await checkTeamRole(teamId, userId, "viewer", client);
     const collection = await getEditable(client, res, req.params.collectionId);
     const visibility = req.body?.visibility === undefined ? collection.visibility : readVisibility(req.body.visibility);
     if (visibility !== collection.visibility && (collection.creator_id !== userId || !canManageShared(res))) {
       throw new AppError(403, "Изменить видимость может создатель с правом управления общими коллекциями");
     }
     const name = await readUniqueName(client, teamId, req.body?.name ?? collection.name, visibility, userId, collection.id);
+    if (collection.visibility === "private" && visibility === "shared") {
+      const predicate = "cm.collection_id = $1 AND cm.model_id = m.id AND m.visibility = 'private'";
+      if (req.body?.removePrivateModels === true) {
+        await client.query(`DELETE FROM collection_models cm USING models m WHERE ${predicate}`, [collection.id]);
+      } else {
+        const personal = await client.query(`SELECT 1 FROM collection_models cm JOIN models m ON cm.model_id = m.id
+          WHERE ${predicate} LIMIT 1`, [collection.id]);
+        if (personal.rowCount) throw new AppError(409, "Исключите личные модели, чтобы открыть коллекцию", { privateModels: true });
+      }
+    }
     await client.query("UPDATE collections SET name = $1, visibility = $2 WHERE id = $3", [name, visibility, collection.id]);
     if (visibility === collection.visibility && name !== collection.name) {
       await logShared(client, res, visibility, "update", "Переименована общая коллекция");
@@ -155,6 +169,8 @@ collectionRouter.patch(individual, requireAuth, requireTeamRole("viewer"), async
 
 collectionRouter.delete(individual, requireAuth, requireTeamRole("viewer"), async (req, res) => {
   await transaction(async (client) => {
+    await lockTeam(client, res.locals.team.id);
+    res.locals.team.role = await checkTeamRole(res.locals.team.id, res.locals.user.id, "viewer", client);
     const collection = await getEditable(client, res, req.params.collectionId);
     await client.query("DELETE FROM collections WHERE id = $1", [collection.id]);
     await logShared(client, res, collection.visibility, "delete", "Удалена общая коллекция");
@@ -164,15 +180,21 @@ collectionRouter.delete(individual, requireAuth, requireTeamRole("viewer"), asyn
 
 collectionRouter.post(individual + "/models", requireAuth, requireTeamRole("viewer"), async (req, res) => {
   await transaction(async (client) => {
+    await lockTeam(client, res.locals.team.id);
+    res.locals.team.role = await checkTeamRole(res.locals.team.id, res.locals.user.id, "viewer", client);
     const collection = await getEditable(client, res, req.params.collectionId);
     const value: unknown = req.body?.modelIds;
     if (!Array.isArray(value) || value.length === 0 || value.length > 500) {
       throw new AppError(400, "Укажите модели для добавления");
     }
     const modelIds = [...new Set(value.map(readId))];
-    const found = await client.query("SELECT id FROM models WHERE id = ANY($1) AND team_id = $2 FOR KEY SHARE",
-      [modelIds, res.locals.team.id]);
+    const found = await client.query<{ visibility: Visibility }>(
+      `SELECT visibility FROM models m WHERE m.id = ANY($1) AND m.team_id = $2 AND ${modelVisibleTo("m", "$3")}`,
+      [modelIds, res.locals.team.id, res.locals.user.id]);
     if (found.rows.length !== modelIds.length) throw new AppError(404, "Модель не найдена");
+    if (collection.visibility === "shared" && found.rows.some((model) => model.visibility === "private")) {
+      throw new AppError(409, "Личные модели можно добавить только в личную коллекцию");
+    }
     const added = await client.query(
       `INSERT INTO collection_models (collection_id, model_id) SELECT $1, unnest($2::int[])
        ON CONFLICT (collection_id, model_id) DO NOTHING`,
@@ -186,9 +208,13 @@ collectionRouter.post(individual + "/models", requireAuth, requireTeamRole("view
 
 collectionRouter.delete(individual + "/models/:modelId", requireAuth, requireTeamRole("viewer"), async (req, res) => {
   await transaction(async (client) => {
+    await lockTeam(client, res.locals.team.id);
+    res.locals.team.role = await checkTeamRole(res.locals.team.id, res.locals.user.id, "viewer", client);
     const collection = await getEditable(client, res, req.params.collectionId);
-    const result = await client.query("DELETE FROM collection_models WHERE collection_id = $1 AND model_id = $2",
-      [collection.id, readId(req.params.modelId)]);
+    const result = await client.query(
+      `DELETE FROM collection_models cm USING models m WHERE cm.collection_id = $1 AND cm.model_id = $2
+       AND m.id = cm.model_id AND m.team_id = $3 AND ${modelVisibleTo("m", "$4")}`,
+      [collection.id, readId(req.params.modelId), res.locals.team.id, res.locals.user.id]);
     if (!result.rowCount) throw new AppError(404, "Этой модели нет в коллекции");
     await logShared(client, res, collection.visibility, "update", "Модель убрана из общей коллекции");
   });

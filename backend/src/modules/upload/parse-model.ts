@@ -6,14 +6,16 @@ import { parseObj } from "./parsers/obj";
 import { parsePly } from "./parsers/ply";
 import { parseStl } from "./parsers/stl";
 import { ModelFileError, type ParsedModel } from "./parsers/types";
+import { inferOrientation } from "./orientation";
 
 const MAX_DATABASE_INTEGER = 2147483647;
 
-export async function parseModel(source: ModelSource): Promise<ParsedModel> {
-  let parsed: ParsedModel;
+export async function parseModel(source: ModelSource): Promise<ParsedModel & { orientation: string }> {
+  let parsed: ParsedModel & { orientation: string };
   try {
     const data = await readFile(source.path);
-    parsed = parseByFormat(data, source);
+    const result = parseByFormat(data, source);
+    parsed = { ...result, orientation: result.orientation ?? inferOrientation(source.format, data, result.size) };
   } catch (error) {
     if (error instanceof ModelFileError) {
       throw new AppError(400, error.message);

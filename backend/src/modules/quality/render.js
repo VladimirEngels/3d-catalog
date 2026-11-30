@@ -30,7 +30,7 @@ async function describe(path, root, prefix) {
   return { format, url: url(path), materials };
 }
 
-export async function compareModelImages(inputPath, resultPath, resourceRoot, imageFolder) {
+async function render(inputPath, resourceRoot, resultPath, preview) {
   let browser;
   try {
     browser = await chromium.launch({
@@ -42,7 +42,7 @@ export async function compareModelImages(inputPath, resultPath, resourceRoot, im
       viewport: { width: 384, height: 384 },
       serviceWorkers: "block",
     });
-    const resultRoot = dirname(resultPath);
+    const resultRoot = resultPath ? dirname(resultPath) : undefined;
     await context.route("**/*", async (route) => {
       try {
         const url = new URL(route.request().url());
@@ -59,7 +59,7 @@ export async function compareModelImages(inputPath, resultPath, resourceRoot, im
           path = inside(threeRoot, decodeURIComponent(url.pathname.slice(7)));
         else if (url.pathname.startsWith("/input/"))
           path = inside(resourceRoot, decodeURIComponent(url.pathname.slice(7)));
-        else if (url.pathname.startsWith("/result/"))
+        else if (resultRoot && url.pathname.startsWith("/result/"))
           path = inside(resultRoot, decodeURIComponent(url.pathname.slice(8)));
         else return route.abort();
         await route.fulfill({
@@ -72,20 +72,33 @@ export async function compareModelImages(inputPath, resultPath, resourceRoot, im
     });
     const page = await context.newPage();
     await page.goto(origin);
-    await page.waitForFunction(() => typeof window.renderComparison === "function", null, {
+    await page.waitForFunction(() => typeof window.renderComparison === "function" && typeof window.renderThumbnail === "function", null, {
       timeout: 15000,
     });
     const descriptions = [
       await describe(inputPath, resourceRoot, "/input/"),
-      await describe(resultPath, resultRoot, "/result/"),
+      resultRoot ? await describe(resultPath, resultRoot, "/result/") : null,
     ];
     let timer;
-    const rendered = await Promise.race([
-      page.evaluate(([source, result]) => window.renderComparison(source, result), descriptions),
+    return await Promise.race([
+      page.evaluate(([source, result, view]) => view ? window.renderThumbnail(source, view) : window.renderComparison(source, result), [...descriptions, preview]),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("Превышено время визуального сравнения")), 60000);
       }),
     ]).finally(() => clearTimeout(timer));
+  } finally {
+    await browser?.close().catch(() => {});
+  }
+}
+
+export async function renderModelThumbnail(inputPath, resourceRoot, view) {
+  const image = await render(inputPath, resourceRoot, undefined, view);
+  return Buffer.from(image.split(",")[1], "base64");
+}
+
+export async function compareModelImages(inputPath, resultPath, resourceRoot, imageFolder) {
+  try {
+    const rendered = await render(inputPath, resourceRoot, resultPath);
     await mkdir(imageFolder);
     for (const [index, view] of rendered.views.entries()) {
       for (const side of ["before", "after"]) {
@@ -106,7 +119,5 @@ export async function compareModelImages(inputPath, resultPath, resourceRoot, im
       message:
         "Не удалось получить изображения для сравнения. Проверьте установку Chromium и доступность WebGL на сервере.",
     };
-  } finally {
-    await browser?.close().catch(() => {});
   }
 }

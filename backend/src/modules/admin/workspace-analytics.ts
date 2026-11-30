@@ -1,3 +1,4 @@
+import { modelVisibleTo } from "../catalog/model-access";
 import { calendarWhere, type readCalendarPeriod } from "../../calendar-period";
 import { db } from "../../db";
 import { ERROR_CATEGORIES, ERROR_CODE, JOB_STATUSES, QUALITY_THRESHOLD } from "../conversion/history-filters";
@@ -11,8 +12,8 @@ const date = (value: string) => new Date(value + "T00:00:00Z");
 const iso = (day: Date) => day.toISOString().slice(0, 10);
 const delta = (from: string, to: string) => (date(to).getTime() - date(from).getTime()) / 86_400_000 + 1;
 
-function withParams(teamId: number) {
-  const params: unknown[] = [teamId];
+function withParams(teamId: number, viewerId: number) {
+  const params: unknown[] = [teamId, viewerId];
   return { params, param: (value: unknown) => "$" + params.push(value) };
 }
 
@@ -43,10 +44,10 @@ function activity(days: Day[], from: string, to: string) {
   return { buckets, dayCount, activeDays: days.length, peak: days.reduce((max, { count }) => Math.max(max, count), 0) };
 }
 
-export async function conversionAnalytics(teamId: number, period: Period) {
-  const { params, param } = withParams(teamId);
+export async function conversionAnalytics(teamId: number, viewerId: number, period: Period) {
+  const { params, param } = withParams(teamId, viewerId);
   const zone = param(period.tz);
-  const filter = ["m.team_id = $1", ...calendarWhere("j.created_at", period, param)].join(" AND ");
+  const filter = ["m.team_id = $1", modelVisibleTo("m", "$2"), ...calendarWhere("j.created_at", period, param)].join(" AND ");
   const result = await db.query<{
     today: string; days: Day[]; status: Counts; formats: { format: string; count: number }[];
     errors: { code: keyof typeof ERROR_CATEGORIES; count: number }[];
@@ -88,15 +89,15 @@ export async function conversionAnalytics(teamId: number, period: Period) {
   };
 }
 
-export async function workspaceAnalytics(teamId: number, period: Period) {
-  const { params, param } = withParams(teamId);
+export async function workspaceAnalytics(teamId: number, viewerId: number, period: Period) {
+  const { params, param } = withParams(teamId, viewerId);
   const modelsDate = calendarWhere("m.created_at", period, param).join(" AND ") || "true";
   const jobsDate = calendarWhere("j.created_at", period, param).join(" AND ") || "true";
   const memberDate = calendarWhere("tm.joined_at", period, param).join(" AND ") || "true";
   const result = await db.query(`
     WITH catalog AS MATERIALIZED (
       SELECT m.id, m.author_id, (${modelsDate}) AS in_period FROM models m
-      WHERE m.team_id=$1 AND EXISTS (SELECT 1 FROM model_versions v WHERE v.model_id=m.id)
+      WHERE m.team_id=$1 AND ${modelVisibleTo("m", "$2")} AND EXISTS (SELECT 1 FROM model_versions v WHERE v.model_id=m.id)
     ), job_activity AS (
       SELECT j.created_by AS user_id,count(*)::int AS jobs
       FROM conversion_jobs j JOIN model_versions v ON v.id=j.version_id JOIN catalog c ON c.id=v.model_id
@@ -130,7 +131,7 @@ export async function workspaceAnalytics(teamId: number, period: Period) {
   return result.rows[0];
 }
 
-export async function analyticsResources(teamId: number, byTriangles: boolean) {
+export async function analyticsResources(teamId: number, viewerId: number, byTriangles: boolean) {
   const result = await db.query(`
     SELECT m.id,m.name,u.name AS "authorName",v.triangles_count AS triangles,
       v.preview_path IS NOT NULL AS "hasPreview", f.format, f.bytes AS "sizeBytes"
@@ -140,8 +141,8 @@ export async function analyticsResources(teamId: number, byTriangles: boolean) {
       SELECT (array_agg(format ORDER BY id))[1] AS format,COALESCE(sum(size_bytes),0)::text AS bytes
       FROM files WHERE version_id=v.id
     ) f ON true
-    WHERE m.team_id=$1
+    WHERE m.team_id=$1 AND ${modelVisibleTo("m", "$2")}
     ORDER BY ${byTriangles ? "v.triangles_count" : "f.bytes::bigint"} DESC, m.id DESC
-    LIMIT 8`, [teamId]);
+    LIMIT 8`, [teamId, viewerId]);
   return result.rows.map((row) => ({ ...row, sizeBytes: Number(row.sizeBytes) }));
 }

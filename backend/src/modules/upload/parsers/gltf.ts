@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { inferOrientation } from "../orientation";
 import {
   BoundingBox,
   ModelFileError,
@@ -32,6 +33,7 @@ export function parseGltf(data: Buffer, isBinary: boolean, findFile: FindFile): 
     hasSkeleton: (json.skins ?? []).length > 0,
     hasAnimations: (json.animations ?? []).some((animation: { channels?: unknown[] }) => animation.channels?.length),
     size: stats.box.getSize(),
+    orientation: inferOrientation(isBinary ? "GLB" : "GLTF", data, stats.box.getSize(), json),
     materials: (json.materials ?? []).map(
       (material: any, index: number) => material.name || `Материал ${index + 1}`,
     ),

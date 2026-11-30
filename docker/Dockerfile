@@ -15,9 +15,12 @@ RUN npm ci --include=dev \
     && chmod -R a+rX /opt/playwright \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/src ./src
+COPY backend/migrations ./migrations
+COPY backend/demo-models ./demo-models
 COPY backend/tsconfig.json ./
 COPY converter /app/converter
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
+COPY --from=frontend /app/frontend/src/shared/model-orientation.ts /app/frontend/src/shared/model-orientation.ts
 COPY --from=frontend /app/frontend/node_modules/three /app/frontend/node_modules/three
 RUN mkdir -p storage logs && chown -R node:node storage logs
 USER node

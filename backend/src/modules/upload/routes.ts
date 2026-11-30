@@ -8,6 +8,7 @@ import { readId } from "../../validation";
 import * as service from "./service";
 import { uploadTempFolder } from "./temporary-files";
 import { getSourceReport } from "../quality/source-report";
+import { modelVisibleTo } from "../catalog/model-access";
 import { db } from "../../db";
 
 export const uploadRouter = Router();
@@ -33,8 +34,8 @@ uploadRouter.get(
     const { rows } = await db.query<{ name: string }>(
       `SELECT t.name FROM tags t JOIN model_tags mt ON mt.tag_id = t.id
        JOIN models m ON m.id = mt.model_id AND m.team_id = t.team_id
-       WHERE t.team_id = $1 GROUP BY t.id ORDER BY count(*) DESC, t.name`,
-      [res.locals.team.id],
+       WHERE t.team_id = $1 AND ${modelVisibleTo("m", "$2")} GROUP BY t.id ORDER BY count(*) DESC, t.name`,
+      [res.locals.team.id, res.locals.user.id],
     );
     res.json(rows.map(({ name }) => name));
   },
@@ -72,6 +73,8 @@ uploadRouter.post(
         tags: req.body.tags,
         collectionId: req.body.collectionId,
         collectionIds: req.body.collectionIds,
+        visibility: req.body.visibility,
+        frontZ: req.body.frontZ,
       });
       res.status(201).json(result);
       void getSourceReport(res.locals.team.id, result.modelId, 1).catch(() => {});
@@ -97,7 +100,6 @@ uploadRouter.post(
       const result = await service.addVersion(
         res.locals.user,
         team.id,
-        team.role,
         modelId,
         file,
         req.body.comment,
@@ -123,9 +125,13 @@ uploadRouter.post(
     await service.savePreview(
       res.locals.user,
       team.id,
-      team.role,
       readId(req.params.modelId),
       req.file.buffer,
+      {
+        versionId: readId(req.body.versionId),
+        expectedFrontZ: service.readFrontZ(req.body.expectedFrontZ),
+        frontZ: service.readFrontZ(req.body.frontZ),
+      },
     );
     res.status(204).end();
   },

@@ -3,6 +3,9 @@ import { db } from "./db";
 import { log } from "./logger";
 import { deleteExpiredSessions } from "./modules/accounts/repository";
 import { startConversionQueue } from "./modules/conversion/queue";
+import { migrate } from "./migrate";
+
+await migrate();
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? "localhost";

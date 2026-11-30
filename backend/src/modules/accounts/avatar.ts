@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
+import { logVisibleTo } from "../catalog/model-access";
 import { db } from "../../db";
 import { AppError } from "../../errors";
 
@@ -33,12 +34,13 @@ export async function avatarRevision(userId: number): Promise<string | null> {
   return result.rows[0]?.revision ?? null;
 }
 
-export async function avatarImage(userId: number, teamId?: number, includeHistory = false): Promise<Buffer | undefined> {
+export async function avatarImage(userId: number, teamId?: number, historyViewer: number | null = null): Promise<Buffer | undefined> {
   const result = await db.query<{ image: Buffer }>(
     `SELECT image FROM user_avatars WHERE user_id = $1 AND (
       $2::int IS NULL OR EXISTS (SELECT 1 FROM team_members WHERE team_id = $2 AND user_id = $1)
-      OR ($3 AND EXISTS (SELECT 1 FROM action_log WHERE team_id = $2 AND user_id = $1)))`,
-    [userId, teamId ?? null, includeHistory],
+      OR ($3::int IS NOT NULL AND EXISTS (SELECT 1 FROM action_log l
+        WHERE l.team_id = $2 AND l.user_id = $1 AND ${logVisibleTo("$3")})))`,
+    [userId, teamId ?? null, historyViewer],
   );
   return result.rows[0]?.image;
 }
