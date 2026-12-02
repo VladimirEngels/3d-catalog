@@ -16,6 +16,8 @@ const LAST_OWNER_TEXT =
   "В команде должен остаться хотя бы один владелец. Сначала назначьте владельцем другого участника";
 const INVALID_INVITATION_TEXT = "Приглашение не найдено или больше не действует";
 
+const roleLabel: Record<Role, string> = { viewer: "наблюдатель", member: "участник", owner: "владелец" };
+
 function readRole(value: unknown, allowed: Role[]): Role {
   if (!allowed.includes(value as Role)) {
     throw new AppError(400, "Указана неверная роль");
@@ -85,7 +87,7 @@ export async function changeRole(
     user.id,
     teamId,
     "update",
-    `Изменена роль участника ${memberId}: ${role}`,
+    `Изменена роль участника ${memberId}: ${roleLabel[role]}`,
   );
   log("INFO", `Роль изменена: команда ${teamId}, участник ${memberId}, новая роль ${role}`);
 }
@@ -161,7 +163,7 @@ export async function invite(
     user.id,
     teamId,
     "invite",
-    email ? `Приглашение на почту ${email}` : "Приглашение по ссылке",
+    `Создано приглашение ${email ? `на почту ${email}` : "по ссылке"} · роль: ${roleLabel[role]}`,
   );
   log("INFO", `Приглашение создано: команда ${teamId}, ${email ?? "по ссылке"}, роль ${role}`);
   return invitation;

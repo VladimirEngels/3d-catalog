@@ -126,7 +126,15 @@ function render(data: LogResponse): void {
           userAvatar({ id: item.userId, name: item.userName, avatarRevision: item.avatarRevision }, "", team.teamId),
           accountName({ id: item.userId, name: item.userName }))),
         h("td", {}, h("span", { class: "badge" }, ACTION_NAMES[item.action] ?? item.action)),
-        h("td", { class: "file-name" }, item.details ?? "—"),
+        h("td", { class: "file-name" },
+          item.modelName ? (item.modelId
+            ? h("a", { href: `/pages/model.html?id=${item.modelId}&workspace=${team.teamId}` }, item.modelName)
+            : item.modelName) : null,
+          item.versionNumber ? ` · v${item.versionNumber}` : null,
+          item.modelName ? " — " : null,
+          item.details ?? (item.action === "login" ? "Вход в систему" : "—"),
+          item.modelId && item.currentModelName ? h("span", { class: "muted" }, " · Модель: ",
+            h("a", { href: `/pages/model.html?id=${item.modelId}&workspace=${team.teamId}` }, item.currentModelName)) : null),
       ),
     );
   }

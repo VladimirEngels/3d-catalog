@@ -7,6 +7,10 @@ export interface LogItem {
   createdAt: string;
   action: string;
   details: string | null;
+  modelId: number | null;
+  modelName: string | null;
+  currentModelName: string | null;
+  versionNumber: number | null;
   userName: string;
   userId: number;
   avatarRevision?: string | null;

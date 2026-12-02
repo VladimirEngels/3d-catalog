@@ -21,6 +21,10 @@ export interface LogRow {
   created_at: Date;
   action: string;
   details: string | null;
+  model_name: string | null;
+  current_model_name: string | null;
+  version_number: number | null;
+  model_link_id: number | null;
   user_name: string;
   user_id: number;
   avatar_revision: string | null;
@@ -53,13 +57,14 @@ export async function listTeamLog(teamId: number, viewerId: number, filters: Log
   conditions.push(...calendarWhere("l.created_at", filters.period, param));
   if (filters.query !== "") {
     const escaped = filters.query.replace(/[\\%_]/g, "\\$&");
-    conditions.push(`l.details ILIKE ${param(`%${escaped}%`)}`);
+    conditions.push(`concat_ws(' ', l.model_name, CASE WHEN l.version_number IS NOT NULL THEN 'v' || l.version_number END, l.details) ILIKE ${param(`%${escaped}%`)}`);
   }
 
   const result = await db.query<LogRow>(
-    `SELECT l.id, l.created_at, l.action, l.details, u.name AS user_name, u.id AS user_id,
+    `SELECT l.id, l.created_at, l.action, l.details, l.model_name, l.version_number, m.id AS model_link_id, m.name AS current_model_name, u.name AS user_name, u.id AS user_id,
             av.revision AS avatar_revision, count(*) OVER () AS total
      FROM action_log l
+     LEFT JOIN models m ON m.id = l.model_id AND m.team_id = l.team_id
      JOIN users u ON u.id = l.user_id
      LEFT JOIN user_avatars av ON av.user_id = u.id
      WHERE ${conditions.join(" AND ")}
@@ -156,7 +161,7 @@ export async function getTeamSummary(teamId: number, days: number, viewerId: num
      FROM models m
      JOIN users u ON u.id = m.author_id
      JOIN LATERAL (
-       SELECT * FROM model_versions WHERE model_id = m.id ORDER BY version_number DESC LIMIT 1
+       SELECT * FROM model_versions WHERE model_id = m.id ORDER BY is_current DESC, version_number DESC LIMIT 1
      ) v ON true
      WHERE m.team_id = $1 AND ${modelVisibleTo("m", "$2")}
      ORDER BY size_bytes DESC, m.id
