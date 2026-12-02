@@ -14,7 +14,7 @@
   ];
 
   var DEFAULTS = {
-    theme: "light",
+    theme: "system",
     scale: 100,
     menu: "left",
     tiles: "medium",
@@ -69,10 +69,7 @@
     var c = paletteColors(settings.palette, settings.customColors, dark);
     var main = c.accent;
     var css = document.documentElement.style;
-    var ink = settings.palette === "custom" &&
-      (dark ? luminance(main) < 0.29 : luminance(main) > 0.18)
-      ? (dark ? "#e2e2e2" : "#343434") : main;
-    css.setProperty("--accent", ink);
+    css.setProperty("--accent", main);
     css.setProperty("--accent-fill", main);
     var onAccent = textOn(main);
     css.setProperty("--on-accent", onAccent);

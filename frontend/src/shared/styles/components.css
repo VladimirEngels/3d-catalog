@@ -203,7 +203,7 @@
 }
 .tabs a.active {
   color: var(--text);
-  border-color: var(--text);
+  border-color: var(--accent);
 }
 .tabs .count {
   font-weight: 400;

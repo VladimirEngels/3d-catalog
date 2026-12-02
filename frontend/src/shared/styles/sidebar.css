@@ -223,7 +223,7 @@
 .sidebar-popover:popover-open { animation: sidebar-popover-in 180ms var(--sidebar-ease) both; }
 .sidebar-popover.team-menu { position-anchor: --sidebar-team; top: calc(anchor(bottom) + 6px); }
 .sidebar-profile-menu { position-anchor: --sidebar-profile; bottom: calc(anchor(top) + 6px); }
-.sidebar-popover :is(a, .sidebar-support) {
+.sidebar-popover :is(a, .sidebar-account-item) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -235,11 +235,30 @@
   overflow-wrap: anywhere;
   text-decoration: none;
 }
-.sidebar-popover :is(a, .sidebar-support):hover { background: var(--sidebar-hover); }
+.sidebar-popover :is(a, .sidebar-account-item):hover,
+.sidebar-profile-menu .sidebar-account-item:focus-visible { background: var(--sidebar-hover); }
+.sidebar-profile-menu .sidebar-account-item {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  background-color: transparent;
+  font-family: inherit;
+  font-weight: inherit;
+  line-height: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+.sidebar-profile-menu .sidebar-account-item:focus-visible {
+  outline: 2px solid var(--menu-active);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.sidebar-profile-menu .sidebar-account-item .icon { flex: none; }
 .sidebar-popover .icon { width: 16px; height: 16px; }
 .sidebar-popover small { display: block; color: var(--sidebar-muted); }
 .sidebar-popover .sidebar-sign-out {
-  border-top: 1px solid var(--sidebar-border);
   color: color-mix(in srgb, var(--sidebar-text) 72%, #e98d89);
 }
 .sidebar-tip-anchor { anchor-name: --sidebar-tip; }
@@ -293,5 +312,3 @@
 @media (prefers-reduced-motion: reduce) {
   .sidebar, .sidebar *, .sidebar *::before, .sidebar *::after { transition: none !important; animation: none !important; }
 }
-
-.sidebar-support { border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; }

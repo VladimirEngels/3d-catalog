@@ -87,14 +87,14 @@ function buildProfile(session: Session): HTMLElement {
       button.dataset.hint = identity.name;
     }
   });
-  const profile = h("a", { href: "/pages/profile.html" }, glyph("users"),
+  const profile = h("a", { class: "sidebar-account-item", href: "/pages/profile.html" }, glyph("users"),
     h("span", {}, "Мой аккаунт", !session.user.isAdmin && session.invitationCount > 0
       ? h("small", {}, `Приглашения: ${session.invitationCount}`) : null));
   const menu = h("div", { class: "sidebar-popover sidebar-profile-menu", id: "sidebar-profile", popover: "auto", "aria-label": "Действия аккаунта" },
     profile,
-    h("a", { href: "/pages/settings.html" }, glyph("settings"), "Настройки"),
-    session.user.isAdmin ? null : supportButton("sidebar-support", true),
-    h("a", { href: "/pages/login.html?logout", class: "sidebar-sign-out" }, glyph("logout"), "Выйти"));
+    h("a", { class: "sidebar-account-item", href: "/pages/settings.html" }, glyph("settings"), "Настройки"),
+    session.user.isAdmin ? null : supportButton("sidebar-account-item", true),
+    h("a", { href: "/pages/login.html?logout", class: "sidebar-account-item sidebar-sign-out" }, glyph("logout"), "Выйти"));
   return h("div", { class: "sidebar-footer" }, button, menu);
 }
 
