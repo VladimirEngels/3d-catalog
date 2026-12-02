@@ -228,8 +228,9 @@ catalogRouter.get(
   async (req, res) => {
     const modelId = readId(req.params.modelId);
     await requireModelAccess(res, modelId);
-    const version = await requireCurrentVersion(res, modelId);
-    if (!version.preview_path) {
+    const version = req.query.version === undefined ? await requireCurrentVersion(res, modelId)
+      : await findVersion(res.locals.team.id, modelId, readId(req.query.version));
+    if (!version?.preview_path) {
       throw new AppError(404, "Превью пока нет");
     }
     res.setHeader("X-Content-Type-Options", "nosniff");

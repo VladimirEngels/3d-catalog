@@ -1,15 +1,18 @@
+import { readStructuralReport } from "../quality/report";
 import { Router, type Response } from "express";
 import { access } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { posix } from "node:path";
 import yazl from "yazl";
 import { AppError } from "../../errors";
-import { transaction } from "../../db";
+import { db, transaction } from "../../db";
+import { addTag, removeAutoTags, touchModel } from "../upload/repository";
+import { getAutoTags } from "../upload/service";
 import { lockTeam } from "../accounts/team-repository";
 import { log } from "../../logger";
 import { requireAuth } from "../../middleware/auth";
 import { checkTeamRole, requireTeamRole } from "../../middleware/team-access";
-import { absolutePath, removeFoldersOfFiles, verifyStoredFile } from "../../storage";
+import { absolutePath, removeFolder, removeFoldersOfFiles, verifyStoredFile } from "../../storage";
 import { readId, readText } from "../../validation";
 import { readModelVisibility, requireModelAccess } from "./model-access";
 import * as repository from "./model-repository";
@@ -34,6 +37,12 @@ function canEdit(res: Response, model: ModelRow): boolean {
   return role === "owner" || (role === "member" && model.author_id === res.locals.user.id);
 }
 
+function canRemoveVersion(role: string, model: ModelRow, userId: number, uploaderId: number | null): boolean {
+  if (role !== "member" && role !== "owner") return false;
+  if (model.author_id === userId) return true;
+  return model.visibility === "shared" && (role === "owner" || uploaderId === userId);
+}
+
 function fileForClient(file: CardFileRow) {
   return {
     id: file.id,
@@ -44,6 +53,9 @@ function fileForClient(file: CardFileRow) {
     jobId: file.job_id,
     sourceVersionNumber: file.source_version_number,
     sourceFormat: file.source_format,
+    comment: file.conversion_comment,
+    initiator: file.initiator_id ? { id: file.initiator_id, name: file.initiator, avatarRevision: file.avatar_revision } : null,
+    similarity: file.similarity === null ? null : Number(file.similarity),
     createdAt: file.created_at,
   };
 }
@@ -67,15 +79,18 @@ modelRouter.get(
   async (req, res) => {
     const model = await requireModel(res, req.params.modelId);
     const versions = await repository.listVersions(model.id);
-    const current = versions[0];
+    const current = versions.find((version) => version.is_current) ?? versions[0];
+    const selected = req.query.version === undefined ? current
+      : versions.find((version) => version.id === readId(req.query.version));
+    if (!selected) throw new AppError(404, "Версия не найдена");
 
     res.set("Cache-Control", "private, no-store");
     const [tags, collections, materials, files, textures] = await Promise.all([
       repository.listTags(model.id),
       repository.listModelCollections(model.id, res.locals.team.id, res.locals.user.id),
-      repository.listMaterials(current.id),
-      repository.listCardFiles(model.id, current.id),
-      repository.listAllVersionTextures(current.id),
+      repository.listMaterials(selected.id),
+      repository.listCardFiles(model.id, selected.id),
+      repository.listAllVersionTextures(selected.id),
     ]);
     await requireModelAccess(res, model.id);
 
@@ -92,16 +107,20 @@ modelRouter.get(
       canDelete: res.locals.team.role === "owner",
       tags: tags.map((tag) => ({ name: tag.name, isAuto: tag.is_auto })),
       collections,
+      catalogSize: [current.size_x, current.size_y, current.size_z],
+      currentVersionId: current.id,
+      currentVersionNumber: current.version_number,
+      nextVersionNumber: model.next_version_number,
       current: {
-        versionId: current.id,
-        versionNumber: current.version_number,
-        format: files[0].format,
-        triangles: current.triangles_count,
-        vertices: current.vertices_count,
-        hasSkeleton: current.has_skeleton,
-        size: [current.size_x, current.size_y, current.size_z],
-        sizeBytes: Number(current.size_bytes),
-        hasPreview: current.preview_path !== null,
+        versionId: selected.id,
+        versionNumber: selected.version_number,
+        format: selected.format,
+        triangles: selected.triangles_count,
+        vertices: selected.vertices_count,
+        hasSkeleton: selected.has_skeleton,
+        size: [selected.size_x, selected.size_y, selected.size_z],
+        sizeBytes: Number(selected.size_bytes),
+        hasPreview: selected.preview_path !== null,
         materials,
       },
       files: files.map(fileForClient),
@@ -109,14 +128,175 @@ modelRouter.get(
       versions: versions.map((version) => ({
         id: version.id,
         number: version.version_number,
+        canRemove: version.version_number > 1 && canRemoveVersion(res.locals.team.role, model, res.locals.user.id, version.uploaded_by),
         frontZ: version.front_z,
         orientation: version.orientation,
         comment: version.comment,
+        uploader: version.uploader && version.uploaded_by ? { id: version.uploaded_by, name: version.uploader, avatarRevision: version.avatar_revision } : null,
+        format: version.format,
         triangles: version.triangles_count,
         sizeBytes: Number(version.size_bytes),
         createdAt: version.created_at,
       })),
     });
+  },
+);
+
+modelRouter.patch(
+  "/teams/:teamId/models/:modelId/versions/:versionId",
+  requireAuth,
+  requireTeamRole("member"),
+  async (req, res) => {
+    const { team, user } = res.locals;
+    const modelId = readId(req.params.modelId);
+    const versionId = readId(req.params.versionId);
+    const restore = req.body?.makeCurrent === true;
+    const comment = readText(restore ? req.body?.reason : req.body?.comment).trim();
+    if (comment.length > 500 || (!restore && !comment)) {
+      throw new AppError(400, "Введите комментарий длиной до 500 символов");
+    }
+    await transaction(async (client) => {
+      await lockTeam(client, team.id);
+      const role = await checkTeamRole(team.id, user.id, "member", client);
+      const model = await repository.findModel(team.id, modelId, user.id, client);
+      if (!model) throw new AppError(404, "Модель не найдена");
+      if (role !== "owner" && model.author_id !== user.id) throw new AppError(403, "Недостаточно прав");
+      const { rows: [version] } = await client.query<{ version_number: number; has_skeleton: boolean; triangles_count: number; comment: string | null }>(
+        "SELECT version_number, has_skeleton, triangles_count, comment FROM model_versions WHERE id = $1 AND model_id = $2",
+        [versionId, modelId],
+      );
+      if (!version) throw new AppError(404, "Версия не найдена");
+      if (restore) {
+        await client.query("UPDATE model_versions SET is_current = false WHERE model_id = $1 AND is_current", [modelId]);
+        await client.query("UPDATE model_versions SET is_current = true WHERE id = $1", [versionId]);
+        await removeAutoTags(client, modelId);
+        for (const tag of getAutoTags({ hasSkeleton: version.has_skeleton, triangles: version.triangles_count })) {
+          await addTag(client, team.id, modelId, tag, true);
+        }
+      } else {
+        await client.query("UPDATE model_versions SET comment = $1 WHERE id = $2", [comment, versionId]);
+      }
+      await touchModel(client, modelId);
+      await repository.logModelAction(user.id, team.id, modelId, "update",
+        restore ? `Назначена текущей${comment ? `. Причина: ${comment}` : ""}`
+          : `Изменён комментарий: «${version.comment ?? ""}» → «${comment}»`, client, version.version_number);
+    });
+    res.status(204).end();
+  },
+);
+
+modelRouter.get(
+  "/teams/:teamId/models/:modelId/versions/:versionId/deletion",
+  requireAuth,
+  requireTeamRole("member"),
+  async (req, res) => {
+    const model = await requireModel(res, req.params.modelId);
+    const version = (await repository.listVersions(model.id)).find(item => item.id === readId(req.params.versionId));
+    if (!version) throw new AppError(404, "Версия не найдена");
+    const { user, team } = res.locals;
+    if (!canRemoveVersion(team.role, model, user.id, version.uploaded_by)) throw new AppError(403, "Недостаточно прав");
+    if (version.version_number === 1 || version.is_current) throw new AppError(409, "Эту версию нельзя удалить");
+    const { rows } = await db.query<{ status: string; created_by: number; storage_path: string | null }>(
+      `SELECT j.status, j.created_by, (SELECT storage_path FROM files WHERE job_id = j.id ORDER BY id LIMIT 1) AS storage_path
+       FROM conversion_jobs j WHERE j.version_id = $1`, [version.id],
+    );
+    if (rows.some(job => job.status === "queued" || job.status === "running")) {
+      throw new AppError(409, "Дождитесь завершения конвертаций этой версии");
+    }
+    if (rows.some(job => job.created_by !== user.id) && team.role !== "owner" && model.author_id !== user.id) {
+      throw new AppError(403, "Нет прав на удаление связанных конвертаций");
+    }
+    const reports = await Promise.all(rows.map(job => job.storage_path ? readStructuralReport(job.storage_path) : null));
+    await requireModelAccess(res, model.id);
+    res.set("Cache-Control", "private, no-store");
+    res.json({ conversionCount: rows.length, reportCount: reports.filter(Boolean).length });
+  },
+);
+
+modelRouter.delete(
+  "/teams/:teamId/models/:modelId/versions/:versionId",
+  requireAuth,
+  requireTeamRole("member"),
+  async (req, res) => {
+    const { team, user } = res.locals;
+    const modelId = readId(req.params.modelId);
+    const versionId = readId(req.params.versionId);
+    const reason = readText(req.body?.reason).trim();
+    if (reason.length > 500) throw new AppError(400, "Причина должна быть не длиннее 500 символов");
+    const paths = await transaction(async (client) => {
+      await lockTeam(client, team.id);
+      const role = await checkTeamRole(team.id, user.id, "member", client);
+      const model = await repository.findModel(team.id, modelId, user.id, client);
+      if (!model) throw new AppError(404, "Модель не найдена");
+      const { rows } = await client.query<{ id: number; version_number: number; is_current: boolean; uploaded_by: number | null }>(
+        "SELECT id, version_number, is_current, uploaded_by FROM model_versions WHERE model_id = $1 ORDER BY is_current DESC, version_number DESC",
+        [modelId],
+      );
+      const version = rows.find((item) => item.id === versionId);
+      if (!version) throw new AppError(404, "Версия не найдена");
+      if (!canRemoveVersion(role, model, user.id, version.uploaded_by)) throw new AppError(403, "Недостаточно прав");
+      if (version.version_number === 1) throw new AppError(409, "Версию v1 нельзя удалить отдельно от модели");
+      if (rows[0].id === versionId) throw new AppError(409, "Сначала назначьте другую версию текущей");
+      const { rows: jobs } = await client.query<{ status: string; created_by: number }>(
+        "SELECT status, created_by FROM conversion_jobs WHERE version_id = $1 FOR UPDATE", [versionId],
+      );
+      if (jobs.some(({ status }) => status === "queued" || status === "running")) {
+        throw new AppError(409, "Дождитесь завершения конвертаций этой версии");
+      }
+      if (jobs.some(job => job.created_by !== user.id) && role !== "owner" && model.author_id !== user.id) {
+        throw new AppError(403, "Нет прав на удаление связанных конвертаций");
+      }
+      if (req.body?.confirm !== true || req.body?.conversionCount !== jobs.length) {
+        throw new AppError(409, "Проверьте связанные конвертации и подтвердите удаление снова");
+      }
+      const { rows: files } = await client.query<{ storage_path: string }>(
+        "SELECT storage_path FROM files WHERE version_id = $1", [versionId],
+      );
+      await client.query("DELETE FROM model_versions WHERE id = $1", [versionId]);
+      await touchModel(client, modelId);
+      await repository.logModelAction(user.id, team.id, modelId, "update",
+        `Удалена версия${reason ? `. Причина: ${reason}` : ""}`, client, version.version_number);
+      return files.map(({ storage_path }) => storage_path);
+    });
+    const folders = new Set(paths.map((path) => path.split("/").slice(0, 2).join("/")));
+    for (const folder of folders) {
+      if (!/^models\/[a-f0-9-]{36}$/.test(folder)) continue;
+      await removeFolder(folder).catch(() => log("WARN", `Не удалось очистить папку версии ${versionId}`));
+    }
+    res.status(204).end();
+  },
+);
+
+modelRouter.delete(
+  "/teams/:teamId/models/:modelId/results/:jobId",
+  requireAuth,
+  requireTeamRole("member"),
+  async (req, res) => {
+    const { team, user } = res.locals;
+    const modelId = readId(req.params.modelId);
+    const jobId = readId(req.params.jobId);
+    const paths = await transaction(async (client) => {
+      await lockTeam(client, team.id);
+      const role = await checkTeamRole(team.id, user.id, "member", client);
+      const model = await repository.findModel(team.id, modelId, user.id, client);
+      if (!model) throw new AppError(404, "Модель не найдена");
+      if (role !== "owner" && model.author_id !== user.id) throw new AppError(403, "Недостаточно прав");
+      const result = await client.query<{ storage_path: string; version_number: number }>(
+        `SELECT f.storage_path, v.version_number FROM files f JOIN conversion_jobs j ON j.id = f.job_id
+         JOIN model_versions v ON v.id = j.version_id
+         WHERE j.id = $1 AND v.model_id = $2 AND j.status = 'done' FOR UPDATE OF j`,
+        [jobId, modelId],
+      );
+      if (!result.rowCount) throw new AppError(404, "Результат не найден");
+      await client.query("DELETE FROM conversion_jobs WHERE id = $1", [jobId]);
+      await repository.logModelAction(user.id, team.id, model.id, "update", `Удалён результат конвертации №${jobId}`, client, result.rows[0].version_number);
+      return result.rows.map(({ storage_path }) => storage_path);
+    });
+    for (const folder of new Set(paths.map((path) => posix.dirname(path)))) {
+      if (!posix.basename(folder).startsWith(`converted-${jobId}-`)) continue;
+      await removeFolder(folder).catch(() => log("WARN", `Не удалось очистить папку конвертации ${jobId}`));
+    }
+    res.status(204).end();
   },
 );
 
@@ -190,8 +370,10 @@ modelRouter.patch(
       await repository.updateMetadata(client, model.id, name, description || null);
       await repository.replaceManualTags(client, teamId, model.id, tags);
       await repository.logModelAction(userId, teamId, model.id, "update",
-        changed ? `Изменён доступ к модели «${name ?? current.name}»: ${visibility === "private" ? "личная" : "общая"}`
-          : `Изменена модель «${name ?? current.name}»`, client);
+        [
+          current.visibility === "shared" && name !== null && name !== current.name ? `Переименована из «${current.name}»` : null,
+          changed ? `Изменён доступ: ${visibility === "private" ? "личная" : "общая"}` : null,
+        ].filter(Boolean).join(". ") || "Изменены сведения о модели", client);
       if (name === null && ids === undefined && requestedVisibility === undefined) return null;
       const saved = await client.query<{ name: string }>("SELECT name FROM models WHERE id = $1", [model.id]);
       return {
@@ -219,10 +401,12 @@ modelRouter.delete(
       const current = await repository.findModel(res.locals.team.id, model.id, res.locals.user.id, client);
       if (!current) throw new AppError(404, "Модель не найдена");
       const paths = await repository.listModelStoragePaths(model.id, client);
-      await repository.deleteModel(model.id, client);
-      if (current.visibility === "shared") {
-        await repository.logModelAction(res.locals.user.id, res.locals.team.id, null, "delete", "Удалена общая модель", client);
+      await repository.logModelAction(res.locals.user.id, res.locals.team.id, model.id, "delete", "Удалена модель", client);
+      if (current.visibility === "private") {
+        await client.query("UPDATE action_log SET private_model_owner_id = $1 WHERE model_id = $2 AND team_id = $3",
+          [current.author_id, model.id, res.locals.team.id]);
       }
+      await repository.deleteModel(model.id, client);
       return paths;
     });
     await removeFoldersOfFiles(paths);
@@ -242,9 +426,11 @@ modelRouter.get(
 
     const versions = await repository.listVersions(model.id);
     let file: FileRow | undefined;
+    let sourceVersionNumber: number | null = null;
     for (const version of versions) {
       file = (await repository.listAllVersionFiles(version.id)).find((item) => item.id === fileId);
       if (file) {
+        sourceVersionNumber = version.version_number;
         break;
       }
     }
@@ -260,7 +446,8 @@ modelRouter.get(
       res.locals.team.id,
       model.id,
       "download",
-      `Скачан файл ${fileName} модели «${model.name}»`,
+      file.job_id ? `Скачан результат конвертации №${file.job_id} (${fileName})` : `Скачан исходный файл ${fileName}`,
+      undefined, sourceVersionNumber,
     );
 
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -317,7 +504,8 @@ modelRouter.get(
       res.locals.team.id,
       model.id,
       "download",
-      `Скачана версия ${version.version_number} модели «${model.name}»`,
+      "Скачана исходная версия",
+      undefined, version.version_number,
     );
     res.setHeader("X-Content-Type-Options", "nosniff");
 

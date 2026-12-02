@@ -8,6 +8,7 @@ export interface ModelRow {
   name: string;
   description: string | null;
   author_id: number;
+  next_version_number: number;
   visibility: ModelVisibility;
   author_name: string;
   created_at: Date;
@@ -17,6 +18,11 @@ export interface ModelRow {
 export interface VersionRow {
   id: number;
   version_number: number;
+  is_current: boolean;
+  uploaded_by: number | null;
+  uploader: string | null;
+  avatar_revision: string | null;
+  format: string;
   comment: string | null;
   triangles_count: number;
   vertices_count: number;
@@ -46,6 +52,11 @@ export interface FileRow {
 export interface CardFileRow extends FileRow {
   source_version_number: number;
   source_format: string;
+  conversion_comment: string | null;
+  initiator_id: number | null;
+  initiator: string | null;
+  avatar_revision: string | null;
+  similarity: string | null;
 }
 
 export interface TextureRow {
@@ -60,7 +71,7 @@ export interface TextureRow {
 
 export async function findModel(teamId: number, modelId: number, userId: number, client: PoolClient | typeof db = db): Promise<ModelRow | undefined> {
   const result = await client.query<ModelRow>(
-    `SELECT m.id, m.name, m.description, m.visibility, m.author_id, u.name AS author_name, m.created_at, m.updated_at
+    `SELECT m.id, m.name, m.description, m.visibility, m.next_version_number, m.author_id, u.name AS author_name, m.created_at, m.updated_at
      FROM models m
      JOIN users u ON u.id = m.author_id
      WHERE m.id = $1 AND m.team_id = $2 AND ${modelVisibleTo("m", "$3")}`,
@@ -71,8 +82,11 @@ export async function findModel(teamId: number, modelId: number, userId: number,
 
 export async function listVersions(modelId: number): Promise<VersionRow[]> {
   const result = await db.query<VersionRow>(
-    `SELECT v.*, (SELECT COALESCE(sum(f.size_bytes), 0) FROM files f WHERE f.version_id = v.id) AS size_bytes
-     FROM model_versions v
+    `SELECT v.*, u.name AS uploader, av.revision AS avatar_revision,
+       (SELECT format FROM files WHERE version_id = v.id ORDER BY id LIMIT 1) AS format,
+       (SELECT COALESCE(sum(f.size_bytes), 0) FROM files f WHERE f.version_id = v.id) AS size_bytes
+     FROM model_versions v LEFT JOIN users u ON u.id = v.uploaded_by
+     LEFT JOIN user_avatars av ON av.user_id = u.id
      WHERE v.model_id = $1
      ORDER BY v.version_number DESC`,
     [modelId],
@@ -132,9 +146,13 @@ export async function listAllVersionFiles(versionId: number): Promise<FileRow[]>
 export async function listCardFiles(modelId: number, currentVersionId: number): Promise<CardFileRow[]> {
   const result = await db.query<CardFileRow>(
     `SELECT f.*, v.version_number AS source_version_number,
+       j.comment AS conversion_comment, u.id AS initiator_id, u.name AS initiator, av.revision AS avatar_revision,
+       (SELECT similarity_percent FROM quality_checks WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS similarity,
        (SELECT original.format FROM files original WHERE original.version_id=v.id ORDER BY original.id LIMIT 1) AS source_format
      FROM files f
      LEFT JOIN conversion_jobs j ON j.id=f.job_id
+     LEFT JOIN users u ON u.id = j.created_by
+     LEFT JOIN user_avatars av ON av.user_id = u.id
      JOIN model_versions v ON v.id=COALESCE(f.version_id, j.version_id)
      WHERE v.model_id=$1 AND ((f.job_id IS NULL AND f.version_id=$2) OR j.status='done')
      ORDER BY f.job_id NULLS FIRST, f.id`,
@@ -159,9 +177,9 @@ export async function findVersion(
   teamId: number,
   modelId: number,
   versionId: number,
-): Promise<{ id: number; version_number: number; model_name: string; front_z: number; orientation: string | null } | undefined> {
-  const result = await db.query<{ id: number; version_number: number; model_name: string; front_z: number; orientation: string | null }>(
-    `SELECT v.id, v.version_number, v.front_z, v.orientation, m.name AS model_name
+): Promise<{ id: number; version_number: number; model_name: string; front_z: number; orientation: string | null; preview_path: string | null } | undefined> {
+  const result = await db.query<{ id: number; version_number: number; model_name: string; front_z: number; orientation: string | null; preview_path: string | null }>(
+    `SELECT v.id, v.version_number, v.front_z, v.orientation, v.preview_path, m.name AS model_name
      FROM model_versions v
      JOIN models m ON m.id = v.model_id
      WHERE v.id = $1 AND m.id = $2 AND m.team_id = $3`,
@@ -244,13 +262,16 @@ export async function deleteModel(
 export async function logModelAction(
   userId: number,
   teamId: number,
-  modelId: number | null,
+  modelId: number,
   action: "create" | "update" | "delete" | "download" | "convert",
   details: string,
   client: PoolClient | typeof db = db,
+  versionNumber: number | null = null,
 ): Promise<void> {
   await client.query(
-    "INSERT INTO action_log (user_id, team_id, action, details, model_id) VALUES ($1, $2, $3, $4, $5)",
-    [userId, teamId, action, details, modelId],
+    `INSERT INTO action_log (user_id, team_id, action, details, model_id, model_name, version_number, private_model_owner_id)
+     SELECT $1, $2, $3, $4, m.id, m.name, $6, CASE WHEN m.visibility = 'private' THEN m.author_id END
+     FROM models m WHERE m.id = $5 AND m.team_id = $2`,
+    [userId, teamId, action, details, modelId, versionNumber],
   );
 }

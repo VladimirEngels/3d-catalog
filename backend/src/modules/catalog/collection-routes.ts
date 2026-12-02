@@ -30,7 +30,7 @@ const fields = `c.id, c.name, c.visibility, c.creator_id, c.created_at,
     JOIN models m ON m.id = cm.model_id AND m.team_id = c.team_id
     JOIN LATERAL (
       SELECT preview_path FROM model_versions WHERE model_id = cm.model_id
-      ORDER BY version_number DESC LIMIT 1
+      ORDER BY is_current DESC, version_number DESC LIMIT 1
     ) v ON v.preview_path IS NOT NULL
     WHERE cm.collection_id = c.id AND ${modelVisibleTo("m", "$2")}
     ORDER BY cm.added_at DESC, cm.id DESC LIMIT 3) AS preview_models`;

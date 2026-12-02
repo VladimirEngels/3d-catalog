@@ -36,6 +36,7 @@ export interface UploadRequest {
   file: UploadedFile;
   name: unknown;
   description: unknown;
+  comment?: unknown;
   tags: unknown;
   collectionId: unknown;
   collectionIds?: unknown;
@@ -140,6 +141,8 @@ async function insertPreparedVersion(
   comment: string | null,
   prepared: PreparedVersion,
   frontZ: number,
+  authorId: number,
+  makeCurrent = true,
 ): Promise<number> {
   const { parsed } = prepared;
   const versionId = await repository.insertVersion(client, {
@@ -153,6 +156,9 @@ async function insertPreparedVersion(
     frontZ,
     orientation: parsed.orientation,
   });
+
+  if (makeCurrent) await client.query("UPDATE model_versions SET is_current = false WHERE model_id = $1 AND is_current", [modelId]);
+  await client.query("UPDATE model_versions SET uploaded_by = $1, is_current = $3 WHERE id = $2", [authorId, versionId, makeCurrent]);
 
   for (const file of prepared.files) {
     await repository.insertFile(client, versionId, file);
@@ -169,6 +175,8 @@ async function insertPreparedVersion(
 export async function addModel(user: UserRow, teamId: number, request: UploadRequest) {
   const name = readText(request.name).trim();
   const description = readText(request.description).trim();
+  const comment = readText(request.comment).trim();
+  if (comment.length > 500) throw new AppError(400, "Комментарий должен быть не длиннее 500 символов");
   const manualTags = readManualTags(request.tags);
   const visibility = readModelVisibility(request.visibility ?? "shared");
   const frontZ = readFrontZ(request.frontZ ?? "1");
@@ -201,7 +209,7 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
       description || null,
       visibility,
     );
-    const versionId = await insertPreparedVersion(client, modelId, 1, null, prepared, frontZ);
+    const versionId = await insertPreparedVersion(client, modelId, 1, comment || null, prepared, frontZ, user.id);
 
     for (const tag of getAutoTags(prepared.parsed)) {
       await repository.addTag(client, teamId, modelId, tag, true);
@@ -217,7 +225,7 @@ export async function addModel(user: UserRow, teamId: number, request: UploadReq
       teamId,
       modelId,
       "create",
-      `Добавлена модель «${name}» (${prepared.fileName})`, client,
+      `Загружена исходная модель (${prepared.fileName})`, client, 1,
     );
 
     log(
@@ -234,8 +242,10 @@ export async function addVersion(
   modelId: number,
   file: UploadedFile,
   commentValue: unknown,
+  makeCurrent = true,
 ) {
   const comment = readText(commentValue).trim();
+  if (!comment) throw new AppError(400, "Укажите, что изменилось");
   if (comment.length > 500) {
     throw new AppError(400, "Комментарий должен быть не длиннее 500 символов");
   }
@@ -251,20 +261,26 @@ export async function addVersion(
     }
 
     const previous = await repository.getLatestVersion(client, modelId);
-    const number = (previous?.version_number ?? 0) + 1;
-    const versionId = await insertPreparedVersion(client, modelId, number, comment || null, prepared, 1);
+    const sequence = await client.query<{ next_version_number: number }>(
+      "UPDATE models SET next_version_number = GREATEST(next_version_number, $2) + 1 WHERE id = $1 RETURNING next_version_number",
+      [modelId, (previous?.version_number ?? 0) + 1],
+    );
+    const number = sequence.rows[0].next_version_number - 1;
+    const versionId = await insertPreparedVersion(client, modelId, number, comment, prepared, 1, user.id, makeCurrent);
 
-    await repository.removeAutoTags(client, modelId);
-    for (const tag of getAutoTags(prepared.parsed)) {
-      await repository.addTag(client, teamId, modelId, tag, true);
+    if (makeCurrent) {
+      await repository.removeAutoTags(client, modelId);
+      for (const tag of getAutoTags(prepared.parsed)) {
+        await repository.addTag(client, teamId, modelId, tag, true);
+      }
+      await repository.touchModel(client, modelId);
     }
-    await repository.touchModel(client, modelId);
     await logModelAction(
       user.id,
       teamId,
       modelId,
       "update",
-      `Новая версия ${number} модели «${model.name}»`, client,
+      `Загружена новая версия · ${makeCurrent ? "назначена текущей" : "сохранена в истории"}`, client, number,
     );
 
     log("INFO", `Новая версия: модель ${modelId}, версия ${number}`);
@@ -272,7 +288,7 @@ export async function addVersion(
   });
 }
 
-function getAutoTags(parsed: ParsedModel): string[] {
+export function getAutoTags(parsed: Pick<ParsedModel, "hasSkeleton" | "triangles">): string[] {
   const tags: string[] = [];
   if (parsed.hasSkeleton) {
     tags.push("персонаж");
@@ -436,5 +452,8 @@ export async function savePreview(
       await rm(tempPath, { force: true });
     }
     await repository.setPreview(client, target.version_id, previewPath, view.frontZ);
+    if (target.front_z !== view.frontZ) {
+      await logModelAction(user.id, teamId, modelId, "update", "Изменена ориентация версии", client, target.version_number);
+    }
   });
 }

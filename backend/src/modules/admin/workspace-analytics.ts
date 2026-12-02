@@ -136,7 +136,7 @@ export async function analyticsResources(teamId: number, viewerId: number, byTri
     SELECT m.id,m.name,u.name AS "authorName",v.triangles_count AS triangles,
       v.preview_path IS NOT NULL AS "hasPreview", f.format, f.bytes AS "sizeBytes"
     FROM models m JOIN users u ON u.id=m.author_id
-    JOIN LATERAL (SELECT * FROM model_versions WHERE model_id=m.id ORDER BY version_number DESC LIMIT 1) v ON true
+    JOIN LATERAL (SELECT * FROM model_versions WHERE model_id=m.id ORDER BY is_current DESC, version_number DESC LIMIT 1) v ON true
     JOIN LATERAL (
       SELECT (array_agg(format ORDER BY id))[1] AS format,COALESCE(sum(size_bytes),0)::text AS bytes
       FROM files WHERE version_id=v.id

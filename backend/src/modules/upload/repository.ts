@@ -21,7 +21,7 @@ export async function findDuplicate(
   const result = await client.query<DuplicateRow>(
     `SELECT m.id, m.name, u.name AS author_name, m.created_at, f.format, v.triangles_count,
             (SELECT current.preview_path IS NOT NULL FROM model_versions current WHERE current.model_id = m.id
-             ORDER BY current.version_number DESC LIMIT 1) AS has_preview
+             ORDER BY current.is_current DESC, current.version_number DESC LIMIT 1) AS has_preview
      FROM files f
      JOIN model_versions v ON v.id = f.version_id
      JOIN models m ON m.id = v.model_id
@@ -190,6 +190,7 @@ export async function touchModel(client: PoolClient, modelId: number): Promise<v
 
 export interface PreviewTarget {
   version_id: number;
+  version_number: number;
   author_id: number;
   front_z: number;
   file_path: string;
@@ -203,7 +204,7 @@ export async function findPreviewTarget(
   client: PoolClient,
 ): Promise<PreviewTarget | undefined> {
   const result = await client.query<PreviewTarget>(
-    `SELECT v.id AS version_id, m.author_id, v.front_z,
+    `SELECT v.id AS version_id, v.version_number, m.author_id, v.front_z,
             (SELECT f.storage_path FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS file_path
      FROM models m
      JOIN model_versions v ON v.model_id = m.id AND v.id = $4

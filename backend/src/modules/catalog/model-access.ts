@@ -24,9 +24,11 @@ export async function requireModelAccess(res: Response, modelId: number): Promis
 }
 
 export function logVisibleTo(user: string): string {
-  return `((l.model_id IS NOT NULL AND EXISTS (
+  return `((l.model_id IS NOT NULL AND (l.private_model_owner_id IS NULL OR l.private_model_owner_id = ${user}) AND (EXISTS (
       SELECT 1 FROM models m WHERE m.id = l.model_id AND m.team_id = l.team_id AND ${modelVisibleTo("m", user)}
-    )) OR (l.model_id IS NULL AND (l.action IN ('login', 'invite')
+    ) OR (l.model_name IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM models m WHERE m.id = l.model_id
+    )))) OR (l.model_id IS NULL AND (l.action IN ('login', 'invite')
       OR l.details ~ '^(Создана команда «|Изменена роль участника [0-9]+: |Исключён участник [0-9]+$)'
       OR l.details IN ('Участник вышел из команды', 'Приглашение отозвано', 'Участник принял приглашение',
         'Создана общая коллекция', 'Переименована общая коллекция', 'Удалена общая коллекция',

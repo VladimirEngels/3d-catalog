@@ -70,6 +70,7 @@ uploadRouter.post(
         file: { originalName: req.file.originalname, path: req.file.path },
         name: req.body.name,
         description: req.body.description,
+        comment: req.body.comment,
         tags: req.body.tags,
         collectionId: req.body.collectionId,
         collectionIds: req.body.collectionIds,
@@ -97,12 +98,17 @@ uploadRouter.post(
       const team = res.locals.team;
       const modelId = readId(req.params.modelId);
       const file = { originalName: req.file.originalname, path: req.file.path };
+      const makeCurrent = req.body.makeCurrent;
+      if (makeCurrent !== undefined && makeCurrent !== "true" && makeCurrent !== "false") {
+        throw new AppError(400, "Недопустимое значение переключателя текущей версии");
+      }
       const result = await service.addVersion(
         res.locals.user,
         team.id,
         modelId,
         file,
         req.body.comment,
+        makeCurrent !== "false",
       );
       res.status(201).json(result);
       void getSourceReport(team.id, modelId, result.versionNumber).catch(() => {});

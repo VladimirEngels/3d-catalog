@@ -31,6 +31,7 @@ interface ModelToConvert {
   id: number;
   name: string;
   version_id: number;
+  version_number: number;
   format: string;
   has_same_job: boolean;
 }
@@ -45,7 +46,11 @@ conversionRouter.post(
       throw new AppError(400, "Выберите модели для смены формата");
     }
     const modelIds = [...new Set(value.map(readId))];
+    const versionId = req.body?.versionId === undefined ? null : readId(req.body.versionId);
+    if (versionId !== null && modelIds.length !== 1) throw new AppError(400, "Выберите одну модель для указанной версии");
 
+    const comment = readText(req.body?.comment).trim();
+    if (comment.length > 500) throw new AppError(400, "Комментарий должен быть не длиннее 500 символов");
     const targetFormat = readText(req.body?.targetFormat);
     if (!FORMATS.includes(targetFormat)) {
       throw new AppError(400, "Выберите формат: OBJ, GLB, STL или PLY");
@@ -71,7 +76,7 @@ conversionRouter.post(
       await lockTeam(client, team.id);
       await checkTeamRole(team.id, user.id, "member", client);
       const models = await client.query<ModelToConvert>(
-        `SELECT m.id, m.name, v.id AS version_id,
+        `SELECT m.id, m.name, v.id AS version_id, v.version_number,
               (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS format,
               EXISTS (
                 SELECT 1 FROM conversion_jobs j
@@ -79,10 +84,10 @@ conversionRouter.post(
               ) AS has_same_job
        FROM models m
        JOIN LATERAL (
-         SELECT * FROM model_versions WHERE model_id = m.id ORDER BY version_number DESC LIMIT 1
+         SELECT * FROM model_versions WHERE model_id = m.id AND ($6::integer IS NULL OR id = $6) ORDER BY is_current DESC, version_number DESC LIMIT 1
        ) v ON true
        WHERE m.id = ANY($1) AND m.team_id = $2 AND ${modelVisibleTo("m", "$5")}`,
-        [modelIds, team.id, targetFormat, upscaleTextures, user.id],
+        [modelIds, team.id, targetFormat, upscaleTextures, user.id, versionId],
       );
       if (models.rows.length !== modelIds.length) {
         throw new AppError(404, "Модель не найдена");
@@ -102,13 +107,13 @@ conversionRouter.post(
           skipped.push({ name: model.name, reason: "модель с этим форматом уже в очереди" });
         } else {
           const job = await client.query<{ id: number }>(
-            `INSERT INTO conversion_jobs (version_id, created_by, target_format, upscale_textures)
-           VALUES ($1, $2, $3, $4) RETURNING id`,
-            [model.version_id, user.id, targetFormat, upscaleTextures],
+            `INSERT INTO conversion_jobs (version_id, created_by, target_format, upscale_textures, comment)
+           VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+            [model.version_id, user.id, targetFormat, upscaleTextures, comment || null],
           );
           created.push(job.rows[0].id);
           await logModelAction(user.id, team.id, model.id, "convert",
-            `Смена формата модели «${model.name}»: ${model.format} → ${targetFormat}, в очереди`, client);
+            `Конвертация №${job.rows[0].id} добавлена в очередь: ${model.format} → ${targetFormat}`, client, model.version_number);
         }
       }
       return { created, skipped };
@@ -125,6 +130,8 @@ conversionRouter.post(
 interface JobRow {
   id: number;
   model_id: number;
+  source_version_id: number;
+  source_version_number: number;
   model_name: string;
   has_preview: boolean;
   source_format: string;
@@ -169,7 +176,7 @@ conversionRouter.get(
     const statusWhere = group ? `AND j.status = ANY(${param(group)}::text[])` : "";
 
     const rows = await db.query<JobRow>(
-      `SELECT j.id, m.id AS model_id, m.name AS model_name, v.preview_path IS NOT NULL AS has_preview,
+      `SELECT j.id, m.id AS model_id, m.name AS model_name, v.id AS source_version_id, v.version_number AS source_version_number, v.preview_path IS NOT NULL AS has_preview,
             (SELECT f.format FROM files f WHERE f.version_id = v.id ORDER BY f.id LIMIT 1) AS source_format,
             j.target_format, j.upscale_textures, j.status, j.error_message, (${ERROR_CODE}) AS error_code,
             j.created_at, j.finished_at, q.similarity_percent AS score,
@@ -208,6 +215,8 @@ conversionRouter.get(
             id: row.id,
             modelId: row.model_id,
             modelName: row.model_name,
+            sourceVersionId: row.source_version_id,
+            sourceVersionNumber: row.source_version_number,
             hasPreview: row.has_preview,
             sourceFormat: row.source_format,
             targetFormat: row.target_format,
@@ -253,10 +262,10 @@ conversionRouter.delete(
         id: number;
         status: string;
         created_by: number;
-        model_name: string;
+        version_number: number;
         model_id: number;
       }>(
-        `SELECT j.id, j.status, j.created_by, m.id AS model_id, m.name AS model_name
+        `SELECT j.id, j.status, j.created_by, m.id AS model_id, v.version_number
        FROM conversion_jobs j
        JOIN model_versions v ON v.id = j.version_id
        JOIN models m ON m.id = v.model_id
@@ -283,7 +292,7 @@ conversionRouter.delete(
       );
       if (!deleted.rows.length) throw new AppError(409, "Конвертация уже началась; отменить её нельзя");
       await logModelAction(user.id, team.id, found.model_id, "convert",
-        `Отменена конвертация модели «${found.model_name}»`, client);
+        `Отменена конвертация №${found.id}`, client, found.version_number);
     });
     res.status(204).end();
   },

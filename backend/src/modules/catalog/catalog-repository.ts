@@ -46,7 +46,7 @@ export interface CatalogRow {
 
 const CURRENT_VERSION = `
   JOIN LATERAL (
-    SELECT * FROM model_versions WHERE model_id = m.id ORDER BY version_number DESC LIMIT 1
+    SELECT * FROM model_versions WHERE model_id = m.id ORDER BY is_current DESC, version_number DESC LIMIT 1
   ) v ON true`;
 
 const QUALITY = `
