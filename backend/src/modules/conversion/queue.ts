@@ -45,9 +45,10 @@ export function startConversionQueue() {
       active = child;
       child.stdout!.resume();
       child.stderr!.resume();
+      const maxMinutes = job.upscale_textures ? 5 : 2;
       const timer = setTimeout(
-        () => finish(new Error("Превышено время преобразования: 2 минуты")),
-        120000,
+        () => finish(new Error(`Превышено время преобразования: ${maxMinutes} мин.`)),
+        maxMinutes * 60_000,
       );
       let settled = false;
       const finish = (error?: Error, result?: Result) => {
@@ -95,14 +96,16 @@ export function startConversionQueue() {
     const work = await mkdtemp(join(uploadTempFolder, "conversion-"));
     let outputFolder = "";
     let published = false;
+    let source: { team_id: number; model_id: number; version_number: number } | undefined;
     try {
-      const context = await db.query<{ team_id: number; model_id: number; allowed: boolean; triangles_count: number }>(
-        `SELECT m.team_id, m.id AS model_id, v.triangles_count, (${modelVisibleTo("m", "$2")} AND NOT t.is_blocked AND NOT u.is_blocked AND tm.role IN ('member','owner')) AS allowed
+      const context = await db.query<{ team_id: number; model_id: number; allowed: boolean; triangles_count: number; version_number: number }>(
+        `SELECT m.team_id, m.id AS model_id, v.triangles_count, v.version_number, (${modelVisibleTo("m", "$2")} AND NOT t.is_blocked AND NOT u.is_blocked AND tm.role IN ('member','owner')) AS allowed
          FROM model_versions v JOIN models m ON m.id=v.model_id JOIN teams t ON t.id=m.team_id
          JOIN users u ON u.id=$2 LEFT JOIN team_members tm ON tm.team_id=t.id AND tm.user_id=u.id WHERE v.id=$1`,
         [job.version_id, job.created_by],
       );
-      const teamId = context.rows[0]?.team_id;
+      source = context.rows[0];
+      const teamId = source?.team_id;
       if (!teamId || !context.rows[0].allowed)
         throw new Error("Модель недоступна или права на преобразование изменились");
       const files = await listPackageFiles(job.version_id);
@@ -193,17 +196,24 @@ export function startConversionQueue() {
           }
         }
         await logModelAction(job.created_by, teamId, context.rows[0].model_id, "convert",
-          `Конвертация ${job.id} завершена: ${job.target_format}. Предупреждений: ${result.losses.length}`, client);
+          `Конвертация №${job.id} завершена: ${job.target_format}. Предупреждений: ${result.losses.length}`, client, context.rows[0].version_number);
       });
       published = true;
       log("INFO", `Конвертация ${job.id} завершена`);
     } catch (error) {
       if (canWork()) {
         const message = error instanceof Error ? error.message : "Ошибка преобразования";
-        await db.query(
-          `UPDATE conversion_jobs SET status='failed',finished_at=now(),error_message=$3 WHERE id=$1 AND status='running' AND started_at::text=$2`,
-          [job.id, job.attempt, message.slice(0, 2000)],
-        );
+        await transaction(async (client) => {
+          if (source) await lockTeam(client, source.team_id);
+          const failed = await client.query(
+            `UPDATE conversion_jobs SET status='failed',finished_at=now(),error_message=$3 WHERE id=$1 AND status='running' AND started_at::text=$2`,
+            [job.id, job.attempt, message.slice(0, 2000)],
+          );
+          if (failed.rowCount && source) {
+            await logModelAction(job.created_by, source.team_id, source.model_id, "convert",
+              `Конвертация №${job.id} завершилась ошибкой: ${job.target_format}`, client, source.version_number);
+          }
+        });
         log("WARN", `Конвертация ${job.id}: ${message}`);
       }
     } finally {

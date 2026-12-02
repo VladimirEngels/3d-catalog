@@ -1,3 +1,5 @@
+export const EMISSIVE_STRENGTH = "KHR_materials_emissive_strength";
+
 const TYPES = {
   5120: [1, "getInt8", 127],
   5121: [1, "getUint8", 255],
@@ -42,10 +44,11 @@ export async function loadGltfData(data, readResource, isBinary) {
     }
   } else json = JSON.parse(data.toString("utf8").replace(/^\uFEFF/, ""));
   if (json?.asset?.version !== "2.0") throw new Error("Поддерживается glTF 2.0");
-  if (json.extensionsRequired?.length || json.extensionsUsed?.length)
+  const extensions = [...new Set([...(json.extensionsRequired ?? []), ...(json.extensionsUsed ?? [])])];
+  const unsupported = extensions.filter((name) => name !== EMISSIVE_STRENGTH);
+  if (unsupported.length)
     throw new Error(
-      "Расширения glTF пока не поддерживаются: " +
-        [...(json.extensionsRequired ?? []), ...(json.extensionsUsed ?? [])].join(", "),
+      "Расширения glTF пока не поддерживаются: " + unsupported.join(", "),
     );
   const cache = new Map();
   const uri = async (value) => {

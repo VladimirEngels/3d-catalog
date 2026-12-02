@@ -63,6 +63,7 @@ async function loadModel(description) {
 window.renderComparison = async (source, result) => {
   const models = [await loadModel(source), await loadModel(result)];
   const width = 384;
+  const screenshotWidth = 768;
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: true,
@@ -88,45 +89,53 @@ window.renderComparison = async (source, result) => {
   canvas.width = canvas.height = width;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   const views = [];
+  const directions = [
+    ["front", [0, 0, 1]],
+    ["back", [0, 0, -1]],
+    ["left", [-1, 0, 0]],
+    ["right", [1, 0, 0]],
+    ["top", [0, 1, 0]],
+    ["bottom", [0, -1, 0]],
+  ];
+  const capture = (direction, readFrame) => {
+    camera.up.set(0, direction[1] ? 0 : 1, direction[1] ? -1 : 0);
+    camera.position.copy(center).addScaledVector(new THREE.Vector3(...direction), distance);
+    camera.lookAt(center);
+    return models.map((model) => {
+      scene.add(model);
+      renderer.render(scene, camera);
+      const frame = readFrame();
+      scene.remove(model);
+      return frame;
+    });
+  };
   try {
-    for (const [name, direction] of [
-      ["front", [0, 0, 1]],
-      ["back", [0, 0, -1]],
-      ["left", [-1, 0, 0]],
-      ["right", [1, 0, 0]],
-      ["top", [0, 1, 0]],
-      ["bottom", [0, -1, 0]],
-    ]) {
-      camera.up.set(0, direction[1] ? 0 : 1, direction[1] ? -1 : 0);
-      camera.position.copy(center).addScaledVector(new THREE.Vector3(...direction), distance);
-      camera.lookAt(center);
-      const pictures = [];
-      for (const model of models) {
-        scene.add(model);
-        renderer.render(scene, camera);
+    for (const [name, direction] of directions) {
+      const pictures = capture(direction, () => {
         context.clearRect(0, 0, width, width);
         context.drawImage(renderer.domElement, 0, 0);
-        pictures.push({
-          png: canvas.toDataURL("image/png"),
-          pixels: context.getImageData(0, 0, width, width).data,
-        });
-        scene.remove(model);
-      }
+        return context.getImageData(0, 0, width, width).data;
+      });
       let score = null;
       try {
-        score = imageSimilarity(pictures[0].pixels, pictures[1].pixels, width, width);
+        score = imageSimilarity(pictures[0], pictures[1], width, width);
       } catch {
         if (
           pictures.some((picture) =>
-            picture.pixels.some((value, index) => index % 4 === 3 && value > 0),
+            picture.some((value, index) => index % 4 === 3 && value > 0),
           )
         )
           throw new Error("Не удалось сравнить ракурс");
       }
-      views.push({ name, score, before: pictures[0].png, after: pictures[1].png });
+      views.push({ name, score });
     }
     const scores = views.filter((view) => view.score !== null).map((view) => view.score);
     if (!scores.length) throw new Error("На изображениях нет видимой поверхности модели");
+    renderer.setSize(screenshotWidth, screenshotWidth);
+    for (const [index, [, direction]] of directions.entries()) {
+      const [before, after] = capture(direction, () => renderer.domElement.toDataURL("image/png"));
+      Object.assign(views[index], { before, after });
+    }
     return {
       views,
       score:

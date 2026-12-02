@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { prepareGeometries } from "../core/geometry.js";
 import { pbrFor } from "../core/materials.js";
+import { EMISSIVE_STRENGTH } from "../readers/gltf-data.js";
 
 const GLB_MAGIC = 0x46546c67;
 const JSON_CHUNK = 0x4e4f534a;
@@ -193,6 +194,8 @@ function materialFor(geo, state) {
   if (texIndex !== null) pbr.baseColorTexture = { index: texIndex };
   if (metallicIndex !== null) pbr.metallicRoughnessTexture = { index: metallicIndex };
 
+  const emissiveStrength = geo.pbr?.emissiveStrength;
+  if (emissiveStrength !== undefined) state.json.extensionsUsed = [EMISSIVE_STRENGTH];
   state.json.materials.push({
     pbrMetallicRoughness: pbr,
     doubleSided: geo.pbr?.doubleSided ?? true,
@@ -200,6 +203,9 @@ function materialFor(geo, state) {
       ? { emissiveFactor: [color.r * m.emissive, color.g * m.emissive, color.b * m.emissive] }
       : {}),
     ...(geo.pbr?.emissiveFactor ? { emissiveFactor: geo.pbr.emissiveFactor } : {}),
+    ...(emissiveStrength !== undefined
+      ? { extensions: { [EMISSIVE_STRENGTH]: { emissiveStrength } } }
+      : {}),
     ...(emissiveIndex !== null ? { emissiveTexture: { index: emissiveIndex } } : {}),
     ...(occlusionIndex !== null
       ? { occlusionTexture: { index: occlusionIndex, strength: geo.pbr?.occlusionStrength ?? 1 } }

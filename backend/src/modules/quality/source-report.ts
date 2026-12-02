@@ -10,13 +10,15 @@ import { copyVersionPackage, listPackageFiles } from "../upload/version-package"
 
 type SourceCheck = { warnings: string[]; highlights: { boundary: number[]; zeroArea: number[] } };
 type Check = SourceCheck | { message: string };
+const maxTriangles = 400_000;
+const limitMessage = `Проверка доступна для моделей до ${maxTriangles.toLocaleString("ru-RU")} треугольников`;
 const pending = new Map<number, Promise<Check>>();
 let lastCheck: Promise<unknown> = Promise.resolve();
 
 function inspect(inputPath: string, root: string, triangles: number): Promise<Check> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./inspect-source.js", import.meta.url), {
-      workerData: { inputPath, root, triangles },
+      workerData: { inputPath, root, triangles, maxTriangles, limitMessage },
       env: {},
       execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: 256 },
@@ -35,7 +37,7 @@ function inspect(inputPath: string, root: string, triangles: number): Promise<Ch
 }
 
 async function checkVersion(versionId: number, triangles: number): Promise<Check> {
-  if (triangles > 250_000) return { message: "Проверка доступна для моделей до 250 000 треугольников" };
+  if (triangles > maxTriangles) return { message: limitMessage };
   const files = await listPackageFiles(versionId);
   if (!files.length) throw new AppError(404, "Исходный файл не найден");
   const cache = absolutePath(posix.join(posix.dirname(files[0].storage_path), "source-quality-v2.json"));

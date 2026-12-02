@@ -3,15 +3,12 @@ import { parentPort, workerData } from "node:worker_threads";
 import { readModelSource } from "../../../../converter/index.js";
 import { inspectGeometry } from "../../../../converter/core/quality.js";
 
-const MAX_TRIANGLES = 250_000;
-
 try {
-  const { inputPath, root, triangles } = workerData;
+  const { inputPath, root, triangles, maxTriangles, limitMessage } = workerData;
   const extension = extname(inputPath).toLowerCase();
   const source = await readModelSource(inputPath, root);
   const faceCount = source.geometries.reduce((sum, geo) => sum + geo.faces.length, 0);
-  if (faceCount > MAX_TRIANGLES)
-    throw new Error("Проверка доступна для моделей до 250 000 треугольников");
+  if (faceCount > maxTriangles) throw new Error(limitMessage);
   if (extension === ".ply" && faceCount !== triangles)
     throw new Error("Для проверки PLY разбейте грани на треугольники или четырёхугольники");
   const highlights = { boundary: [], zeroArea: [] };

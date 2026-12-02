@@ -74,6 +74,8 @@ export async function convertFile(
   }
   if (processTextures && !meshOnly) geometries = await processTextures(geometries);
   if (format !== "GLB") {
+    if (geometries.some((geo) => geo.pbr?.emissiveStrength !== undefined))
+      losses.push(`Интенсивность свечения материалов не переносится при экспорте в ${format}`);
     if (geometries.some((geo) => geo.skin))
       losses.push("Скелет не сохраняется; в результат записана статическая поза");
     if (

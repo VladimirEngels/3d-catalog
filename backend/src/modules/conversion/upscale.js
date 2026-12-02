@@ -5,6 +5,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const MODEL_HASH = "b64a964ac02e37de542bc8ab2dce712c5c2b4e65d8d9a14914887049c5bdaf12";
+const MAX_TOTAL_PIXELS = 1_600_000;
 export const upscaleModelPath = () =>
   process.env.UPSCALE_MODEL_PATH ??
   resolve(import.meta.dirname, "../../../storage/ai/general-x4v3.onnx");
@@ -102,8 +103,8 @@ export async function upscaleTextures(geometries, folder) {
     if (!width || !height) throw new Error("Не удалось прочитать размеры текстуры");
     const item = { index: report.items.length, width, height, status: "skipped" };
     if (width > 1024 || height > 1024) item.reason = "Размер больше 1024 пикселей";
-    else if (pixels + width * height > 1048576)
-      item.reason = "Превышен общий лимит 1 048 576 входных пикселей";
+    else if (pixels + width * height > MAX_TOTAL_PIXELS)
+      item.reason = `Превышен общий лимит ${MAX_TOTAL_PIXELS.toLocaleString("ru-RU")} входных пикселей`;
     else {
       item.status = "done";
       pixels += width * height;
@@ -121,7 +122,7 @@ export async function upscaleTextures(geometries, folder) {
     intraOpNumThreads: 4,
     interOpNumThreads: 1,
   });
-  const deadline = performance.now() + 75000;
+  const deadline = performance.now() + 210_000;
   try {
     for (const texture of textures.values()) {
       const item = texture.item;

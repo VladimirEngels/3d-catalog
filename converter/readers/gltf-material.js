@@ -1,3 +1,5 @@
+import { EMISSIVE_STRENGTH } from "./gltf-data.js";
+
 export async function readGltfMaterial(index, source, defects) {
   if (index === undefined)
     return {
@@ -10,11 +12,19 @@ export async function readGltfMaterial(index, source, defects) {
       },
     };
   const material = source.json.materials?.[index];
-  if (!Number.isSafeInteger(index) || !material || material.extensions)
+  if (!Number.isSafeInteger(index) || !material ||
+      (material.extensions && Object.keys(material.extensions).some((name) => name !== EMISSIVE_STRENGTH)))
     throw new Error("Неподдерживаемый материал glTF");
   const pbr = material.pbrMetallicRoughness ?? {};
   const factor = pbr.baseColorFactor ?? [1, 1, 1, 1];
   const emissive = material.emissiveFactor ?? [0, 0, 0];
+  const emissiveExtension = material.extensions?.[EMISSIVE_STRENGTH];
+  const emissiveStrength = emissiveExtension?.emissiveStrength ?? 1;
+  if (emissiveExtension !== undefined && (
+    !emissiveExtension || typeof emissiveExtension !== "object" || Array.isArray(emissiveExtension) ||
+    emissiveExtension.emissiveStrength === null || !Number.isFinite(emissiveStrength) || emissiveStrength < 0
+  ))
+    throw new Error("Неверная интенсивность свечения материала glTF");
   if (
     !Array.isArray(factor) ||
     factor.length !== 4 ||
@@ -41,6 +51,7 @@ export async function readGltfMaterial(index, source, defects) {
       metallicFactor: metallic,
       roughnessFactor: roughness,
       emissiveFactor: emissive,
+      ...(emissiveExtension !== undefined ? { emissiveStrength } : {}),
       alphaMode: mode,
       alphaCutoff: cutoff,
       doubleSided: material.doubleSided ?? false,
