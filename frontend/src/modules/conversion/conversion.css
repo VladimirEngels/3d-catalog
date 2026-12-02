@@ -78,3 +78,17 @@
     opacity: 0.5;
   }
 }
+
+.jobs-table td { vertical-align: middle; padding-block: 12px; }
+.jobs-table .model-cell { align-items: center; }
+.job-actions { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.jobs-table .btn.small { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding-inline: 8px; }
+.job-score-good { color: var(--ok); }
+.job-score-low { color: var(--err); }
+.job-warnings { margin-top: 4px; color: var(--text-muted); font-size: .85rem; }
+.job-warnings summary { cursor: pointer; }
+.job-warnings ul { margin: 8px 0 0; padding-inline-start: 16px; }
+.job-warnings li + li { margin-top: 4px; }
+.jobs-layout { display: grid; gap: 12px; }
+.jobs-layout > .page-head, .jobs-layout > .demo-note, .jobs-layout > .tabs { margin-block: 0; }
+.jobs-layout > [hidden] { display: none; }

@@ -1,3 +1,4 @@
+import { formatSsim } from "@shared/ui/format";
 import { can, getSession, restoreWorkspaceFromUrl } from "@shared/session";
 import { dateRangeLabel } from "@shared/ui/date-range";
 import { confirmAction, showMessage } from "@shared/ui/dialog";
@@ -21,7 +22,6 @@ if (!can(session, "convert")) {
 
 const teamId = session.team!.teamId;
 const GOOD_SCORE = 80;
-const BAD_SCORE = 50;
 
 const STATUS_NAMES: Record<Job["status"], string> = {
   queued: "В очереди",
@@ -90,25 +90,22 @@ function buildStatus(job: Job): HTMLElement {
   } else if (job.status === "failed" && job.error) {
     cell.append(h("div", { class: "err-text" }, job.error));
   }
-  for (const warning of job.warnings ?? [])
-    cell.append(h("div", { class: "muted job-note" }, warning));
+  const warnings = job.warnings ?? [];
+  if (warnings.length) {
+    cell.append(h("details", { class: "job-warnings" },
+      h("summary", {}, `Предупреждения · ${warnings.length}`),
+      h("ul", {}, ...warnings.map(warning => h("li", {}, warning)))));
+  }
   return cell;
 }
 
 function buildQuality(job: Job): HTMLElement {
   if (job.quality === null) {
-    return h("td", { class: "muted" }, "—");
+    return h("td", { class: "muted" }, "Без оценки");
   }
-  let level = "err";
-  if (job.quality >= GOOD_SCORE) {
-    level = "ok";
-  } else if (job.quality >= BAD_SCORE) {
-    level = "warn";
-  }
-  const text = job.needsReview
-    ? `${Math.round(job.quality)} % · проверить`
-    : `${Math.round(job.quality)} %`;
-  return h("td", {}, h("span", { class: `score ${level}` }, text));
+  return h("td", {},
+    h("strong", { class: job.quality >= GOOD_SCORE ? "job-score-good" : "job-score-low" }, formatSsim(job.quality)),
+    job.needsReview ? h("div", { class: "muted job-note" }, "Ручная проверка") : null);
 }
 
 function buildAction(job: Job): HTMLElement | null {
@@ -140,7 +137,7 @@ function buildAction(job: Job): HTMLElement | null {
   if (job.status === "done" && job.resultFileId !== null) {
     return h(
       "div",
-      {},
+      { class: "job-actions" },
       h("a", { class: "btn small", href: `${modelPage}&result=${job.id}#quality` }, "Отчёт"),
       h(
         "a",
@@ -158,7 +155,7 @@ function buildAction(job: Job): HTMLElement | null {
 function buildRow(job: Job): HTMLElement {
   const preview = job.hasPreview
     ? h("img", {
-        src: `/api/teams/${teamId}/models/${job.modelId}/preview`,
+        src: `/api/teams/${teamId}/models/${job.modelId}/preview?version=${job.sourceVersionId}`,
         alt: "",
         loading: "lazy",
       })
@@ -174,13 +171,14 @@ function buildRow(job: Job): HTMLElement {
         "div",
         { class: "model-cell" },
         h("div", { class: "preview" }, preview),
-        h("a", { href: `/pages/model.html?id=${job.modelId}&workspace=${teamId}` }, job.modelName),
+        h("a", { href: `/pages/model.html?id=${job.modelId}&workspace=${teamId}&version=${job.sourceVersionId}` }, job.modelName),
       ),
     ),
     h(
       "td",
       {},
       `${job.sourceFormat} → ${job.targetFormat}`,
+      h("div", { class: "muted job-note" }, `Исходная v${job.sourceVersionNumber}`),
       job.upscaleTextures ? h("div", { class: "muted job-note" }, "+ улучшение текстур") : null,
     ),
     buildStatus(job),
@@ -237,7 +235,7 @@ function render(data: JobsResponse): void {
       { class: "table-wrap" },
       h(
         "table",
-        { class: "table" },
+        { class: "table jobs-table" },
         h("thead", {}, h("tr", {}, ...head.map((title) => h("th", {}, title)))),
         h("tbody", {}, ...data.items.map(buildRow)),
       ),
@@ -276,7 +274,7 @@ async function load(background = false): Promise<void> {
   }
 }
 
-main.append(
+main.append(h("div", { class: "jobs-layout" },
   pageHead("Конвертация", "смена формата моделей и история конвертаций"),
   h(
     "div",
@@ -286,7 +284,7 @@ main.append(
   tabBar,
   chips,
   content,
-);
+));
 await load();
 let refreshing = false;
 setInterval(async () => {

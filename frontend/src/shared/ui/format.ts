@@ -22,3 +22,7 @@ export function formatMoment(value: string): string {
   const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
   return `${day}, ${time}`;
 }
+
+export function formatSsim(score: number): string {
+  return score.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " %";
+}

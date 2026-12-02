@@ -34,6 +34,7 @@ let nameWasEdited = false;
 let workspaceTags: string[] = [];
 let nameTimer = 0;
 const nameInput = createInput({ type: "text", required: "", maxlength: "200", placeholder: "Название модели" });
+const initialComment = h("textarea", { maxlength: "500", rows: "2", placeholder: "Что важно знать о первой версии" }) as HTMLTextAreaElement;
 const description = h("textarea", { maxlength: "5000", rows: "2", placeholder: "Назначение и особенности модели" }) as HTMLTextAreaElement;
 const tags = buildUploadTags(updateMetadata);
 const collections = buildUploadCollections(team.teamId, updateMetadata);
@@ -86,6 +87,7 @@ const cancel = h("a", { class: "btn upload-cancel", href: "/pages/catalog.html" 
 const details = h("section", { class: "upload-panel upload-details" },
   h("h2", {}, "Информация о модели"),
   field("Название", nameInput), field("Описание", description, undefined, "необязательно"),
+  field("Комментарий к первой версии", initialComment, undefined, "необязательно"),
   tags.element, visibility.element, collections.element, saveError, h("div", { class: "upload-actions" }, submit, cancel));
 const form = h("form", { class: "upload-form" }, h("div", { class: "upload-left" }, preview, stats), details);
 main.append(h("div", { class: "upload-workspace" },
@@ -113,13 +115,14 @@ function updateMetadata(): void {
   nameTimer = window.setTimeout(() => {
     tags.recommend(recommendTags(analysis, nameInput.value, selectedFile?.name ?? "", workspaceTags, tags.tags));
   }, 140);
-  const dirty = phase !== "saved" && Boolean(selectedFile || nameInput.value || description.value || tags.tags.size ||
+  const dirty = phase !== "saved" && Boolean(selectedFile || nameInput.value || description.value || initialComment.value || tags.tags.size ||
     tags.input.value || collections.ids.size || visibility.value !== "shared");
   if (dirty) window.addEventListener("beforeunload", warnUnload);
   else window.removeEventListener("beforeunload", warnUnload);
 }
 nameInput.addEventListener("input", () => { nameWasEdited = true; updateMetadata(); });
 description.addEventListener("input", updateMetadata);
+initialComment.addEventListener("input", updateMetadata);
 
 function extension(file: File): string { return file.name.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? ""; }
 function resetScene(): void {
@@ -309,7 +312,7 @@ form.addEventListener("submit", async (event) => {
   setStatus("Отправляем файл…");
   try {
     const result = await uploadModel(team.teamId, selectedFile, {
-      name: nameInput.value.trim(), description: description.value, tags: [...tags.tags].join(","),
+      name: nameInput.value.trim(), description: description.value, comment: initialComment.value.trim(), tags: [...tags.tags].join(","),
       collectionIds: [...collections.ids], visibility: visibility.value,
     }, (percent) => {
       if (percent < 100) {

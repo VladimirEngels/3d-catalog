@@ -62,6 +62,7 @@ export interface UploadFields {
   visibility: ModelVisibility;
   name: string;
   description: string;
+  comment?: string;
   tags: string;
   collectionIds: number[];
 }
@@ -99,6 +100,7 @@ export function uploadModel(
   form.append("name", fields.name);
   form.append("visibility", fields.visibility);
   form.append("description", fields.description);
+  if (fields.comment) form.append("comment", fields.comment);
   form.append("tags", fields.tags);
   for (const id of fields.collectionIds) form.append("collectionIds", String(id));
   form.append("file", file);
@@ -110,10 +112,12 @@ export function uploadVersion(
   modelId: number,
   file: File,
   comment: string,
+  makeCurrent: boolean,
   onProgress: (percent: number) => void,
 ): Promise<{ versionId: number; versionNumber: number }> {
   const form = new FormData();
   form.append("comment", comment);
+  form.append("makeCurrent", String(makeCurrent));
   form.append("file", file);
   return sendForm(`/api/teams/${teamId}/models/${modelId}/versions`, form, onProgress);
 }

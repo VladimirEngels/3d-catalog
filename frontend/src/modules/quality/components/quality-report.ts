@@ -197,8 +197,10 @@ export function showQualityReport(
   jobId: number | null,
   sourceVersionNumber: number,
   resultNumber?: number,
+  reportsRequest?: ReturnType<typeof getQualityReports>,
+  historical = false,
 ): (warnings: string[]) => void {
-  const conversion = showConversionReport(container, teamId, modelId, jobId, resultNumber);
+  const conversion = showConversionReport(container, teamId, modelId, jobId, resultNumber, reportsRequest, true, sourceVersionNumber, historical);
   return (warnings) => {
     void conversion.then((result) => {
       if (result?.report.sourceVersionNumber === sourceVersionNumber) {
@@ -208,16 +210,20 @@ export function showQualityReport(
   };
 }
 
-async function showConversionReport(
+export async function showConversionReport(
   container: HTMLElement,
   teamId: number,
   modelId: number,
   jobId: number | null,
   resultNumber?: number,
+  reportsRequest?: ReturnType<typeof getQualityReports>,
+  showHeading = true,
+  sourceVersionNumber?: number,
+  historical = false,
 ): Promise<{ report: QualityReport; defects: HTMLElement } | undefined> {
   let reports: QualityReport[];
   try {
-    reports = await getQualityReports(teamId, modelId);
+    reports = await (reportsRequest ?? getQualityReports(teamId, modelId));
   } catch (error) {
     container.replaceChildren(
       h("div", { class: "empty-box" }, h("b", {}, "Не удалось загрузить отчёт"), errorText(error)),
@@ -225,14 +231,16 @@ async function showConversionReport(
     return;
   }
 
-  const report = reports.find((item) => item.jobId === jobId);
+  const report = jobId === null
+    ? reports.find((item) => item.sourceVersionNumber === sourceVersionNumber)
+    : reports.find((item) => item.jobId === jobId);
   if (jobId === null && !report) {
     container.replaceChildren(
       h(
         "div",
         { class: "empty-box" },
         h("b", {}, "Отчёта о конвертации пока нет"),
-        "После смены формата текущей версии модели здесь появится отчёт о качестве.",
+        "После конвертации этой версии здесь появится отчёт о качестве.",
       ),
     );
     return;
@@ -246,12 +254,13 @@ async function showConversionReport(
   const defects = h("ul", { class: "issues" });
   showDefects(defects, report.defects);
   container.replaceChildren(
-    h(
+    ...(showHeading ? [h(
       "div",
       { class: "qc-toolbar" },
-      `Конвертация${resultNumber ? ` №${resultNumber}` : ""} · ${report.sourceFormat} → ${report.targetFormat}`,
+      `Конвертация №${resultNumber ?? report.jobId} · v${report.sourceVersionNumber} · ${report.sourceFormat} → ${report.targetFormat}`,
       report.finishedAt ? ` · ${formatMoment(report.finishedAt)}` : null,
-    ),
+      historical ? h("span", { class: "muted qc-historical" }, "Исторический отчёт") : null,
+    )] : []),
     buildPanels(report, teamId, modelId, defects),
   );
   return { report, defects };

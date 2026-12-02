@@ -12,6 +12,8 @@ export interface Job {
   id: number;
   modelId: number;
   modelName: string;
+  sourceVersionId: number;
+  sourceVersionNumber: number;
   hasPreview: boolean;
   sourceFormat: string;
   targetFormat: string;
@@ -40,11 +42,15 @@ export function createConversions(
   modelIds: number[],
   targetFormat: TargetFormat,
   upscaleTextures: boolean,
+  versionId?: number,
+  comment?: string,
 ): Promise<ConversionResult> {
   return request("POST", `/teams/${teamId}/conversions`, {
     modelIds,
     targetFormat,
     upscaleTextures,
+    versionId,
+    comment,
   });
 }
 

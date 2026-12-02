@@ -6,6 +6,7 @@ import "../conversion.css";
 
 export interface ModelToConvert {
   id: number;
+  versionId?: number;
   name: string;
   format: string;
   hasSkeleton: boolean;
@@ -37,6 +38,7 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
   let target: TargetFormat =
     FORMATS.find((format) => models.some((model) => model.format !== format)) ?? "OBJ";
 
+  const comment = h("textarea", { class: "history-textarea", maxlength: "500", rows: "2", placeholder: "Например, экспорт для печати" }) as HTMLTextAreaElement;
   const lossBox = h("div", {});
   const errorBox = h("div", { class: "err-text", role: "alert" });
   const upscaleInput = h("input", { type: "checkbox" }) as HTMLInputElement;
@@ -56,7 +58,7 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
       !models.some((model) => TEXTURE_FORMATS.some((format) => format === model.format) && model.hasTextures);
     if (upscaleInput.disabled) upscaleInput.checked = false;
     upscaleHint.textContent =
-      "Цветовые текстуры ×4, до 1024×1024; общий лимит — 1 048 576 исходных пикселей на модель. Большие текстуры сохранятся без изменений. Результат может сглаживать детали.";
+      "Цветовые текстуры ×4, до 1024×1024; общий лимит — 1 600 000 исходных пикселей на модель. Большие текстуры сохранятся без изменений. Результат может сглаживать детали.";
   }
 
   const formats = h("div", { class: "formats" });
@@ -85,6 +87,8 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
         models.map((model) => model.id),
         target,
         upscaleInput.checked,
+        models.length === 1 ? models[0].versionId : undefined,
+        comment.value.trim(),
       );
       close();
       if (result.created.length > 0 && result.skipped.length === 0) {
@@ -122,6 +126,7 @@ export function openConvertDialog(teamId: number, models: ModelToConvert[]): voi
       { class: "demo-note" },
       "Конвертация выполняется в фоне. Исходная модель сохраняется; результат появится в разделе «Конвертация».",
     ),
+    h("label", { class: "field" }, "Цель конвертации (необязательно)", comment),
     errorBox,
   );
 

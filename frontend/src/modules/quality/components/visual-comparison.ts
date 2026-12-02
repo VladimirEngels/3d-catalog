@@ -1,3 +1,4 @@
+import { formatSsim } from "@shared/ui/format";
 import { h } from "@shared/ui/dom";
 import type { QualityReport } from "../api";
 
@@ -50,14 +51,14 @@ export function buildVisualComparison(visual: Visual, imageBase: string): HTMLEl
   const meter = h("div", {
     class: "visual-meter", role: "meter", "aria-label": "Визуальная похожесть",
     "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(score),
-    "aria-valuetext": score.toFixed(2) + " %. Порог проверки " + threshold + " %",
+    "aria-valuetext": formatSsim(score) + ". Порог проверки " + threshold + " %",
   }, fill, marker);
   meter.style.setProperty("--score", String(score / 100));
   const panel = h("section", { class: "visual-report" },
     h("div", { class: "panel visual-assessment", "data-good": String(good) },
       h("div", { class: "visual-score-row" },
         h("h3", {}, "Визуальная похожесть"),
-        h("strong", { class: "visual-score" }, score.toFixed(2) + " %"),
+        h("strong", { class: "visual-score" }, formatSsim(score)),
         h("span", { class: "visual-verdict" }, good ? "Выше или на пороге" : "Нужна ручная проверка"),
       ),
       meter,
@@ -190,7 +191,7 @@ export function buildVisualComparison(visual: Visual, imageBase: string): HTMLEl
     const img = h("img", { alt: "", loading: "lazy", decoding: "async" }) as HTMLImageElement;
     img.addEventListener("load", () => cropThumbnail(img), { once: true });
     img.src = url(i, "before");
-    const scoreText = view.score === null ? "—" : view.score.toFixed(2) + " %";
+    const scoreText = view.score === null ? "—" : formatSsim(view.score);
     thumb.setAttribute("aria-label", nameOf(i) + ", " + (view.score === null ? "нет видимой поверхности" : scoreText));
     thumb.setAttribute("aria-current", "false");
     thumb.dataset.rating = view.score === null ? "none" : view.score >= threshold ? "good" : "warn";
@@ -214,7 +215,7 @@ export function buildVisualComparison(visual: Visual, imageBase: string): HTMLEl
       if (request !== generation) return;
       title.textContent = nameOf(i) + " · " + (i + 1) + " из " + views.length;
       const score = views[i].score;
-      viewScore.textContent = score === null ? "Нет видимой поверхности" : score.toFixed(2) + " %";
+      viewScore.textContent = score === null ? "Нет видимой поверхности" : formatSsim(score);
       thumbButtons.forEach((thumb, j) => thumb.setAttribute("aria-current", String(i === j)));
       showPair(h("div", { class: "visual-images", "data-mode": mode },
         h("div", { class: "visual-shot visual-before" }, before.parentElement ? before.cloneNode() : before),

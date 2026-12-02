@@ -169,9 +169,12 @@ export interface ModelFile {
   format: ModelFormat;
   sizeBytes: number;
   converted: boolean;
+  comment?: string | null;
   jobId: number | null;
   sourceVersionNumber: number;
   sourceFormat: ModelFormat;
+  initiator: import("@shared/ui/avatar").AccountIdentity | null;
+  similarity: number | null;
   createdAt: string;
 }
 
@@ -189,6 +192,9 @@ export interface ModelVersion {
   frontZ: number;
   orientation: string | null;
   comment: string | null;
+  canRemove: boolean;
+  uploader: import("@shared/ui/avatar").AccountIdentity | null;
+  format: ModelFormat;
   triangles: number;
   sizeBytes: number;
   createdAt: string;
@@ -207,6 +213,10 @@ export interface ModelCard {
   canDelete: boolean;
   tags: { name: string; isAuto: boolean }[];
   collections: { id: number; name: string; visibility: CollectionVisibility }[];
+  catalogSize: [number, number, number];
+  currentVersionId: number;
+  currentVersionNumber: number;
+  nextVersionNumber: number;
   current: {
     versionId: number;
     versionNumber: number;
@@ -224,8 +234,24 @@ export interface ModelCard {
   versions: ModelVersion[];
 }
 
-export function getModel(teamId: number, modelId: number): Promise<ModelCard> {
-  return request("GET", `/teams/${teamId}/models/${modelId}`);
+export function getModel(teamId: number, modelId: number, versionId?: number): Promise<ModelCard> {
+  return request("GET", `/teams/${teamId}/models/${modelId}${versionId ? `?version=${versionId}` : ""}`);
+}
+
+export function deleteConversionResult(teamId: number, modelId: number, jobId: number): Promise<void> {
+  return request("DELETE", `/teams/${teamId}/models/${modelId}/results/${jobId}`);
+}
+
+export function getVersionDeletion(teamId: number, modelId: number, versionId: number): Promise<{ conversionCount: number; reportCount: number }> {
+  return request("GET", `/teams/${teamId}/models/${modelId}/versions/${versionId}/deletion`);
+}
+
+export function deleteVersion(teamId: number, modelId: number, versionId: number, reason: string, conversionCount: number): Promise<void> {
+  return request("DELETE", `/teams/${teamId}/models/${modelId}/versions/${versionId}`, { confirm: true, reason, conversionCount });
+}
+
+export function updateVersion(teamId: number, modelId: number, versionId: number, data: { makeCurrent: true; reason?: string } | { comment: string }): Promise<void> {
+  return request("PATCH", `/teams/${teamId}/models/${modelId}/versions/${versionId}`, data);
 }
 
 export function updateModel(
